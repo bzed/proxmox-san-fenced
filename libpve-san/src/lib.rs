@@ -30,6 +30,8 @@ use thiserror::Error;
 
 pub(crate) mod sysfs;
 
+pub use sysfs::MpathDetector;
+
 /// Custom error type for the library
 #[derive(Error, Debug)]
 pub enum PveSanError {
@@ -317,8 +319,29 @@ impl PveSanClient {
     }
 
     /// Retrieves information about all running VMs and their disks.
+    ///
+    /// Multipath devices are resolved without multipathd data, using the
+    /// device-mapper UUID and legacy name prefix fallbacks. The daemon should
+    /// prefer [`Self::get_san_storage_info_with_detector`] with the map names
+    /// from `multipathd show maps json`.
     #[tracing::instrument(skip(self))]
     pub async fn get_san_storage_info(&self) -> PveSanResult<SanStorageInfo> {
+        self.get_san_storage_info_with_detector(&sysfs::MpathDetector::new())
+            .await
+    }
+
+    /// Retrieves information about all running VMs and their disks, resolving
+    /// multipath devices with the given [`sysfs::MpathDetector`].
+    ///
+    /// Priming the detector with the map names of the
+    /// `multipathd show maps json` output makes the discovery independent of
+    /// the configured multipath naming scheme (WWID names, `user_friendly_names`,
+    /// or user aliases).
+    #[tracing::instrument(skip(self, mpath_detector))]
+    pub async fn get_san_storage_info_with_detector(
+        &self,
+        mpath_detector: &sysfs::MpathDetector,
+    ) -> PveSanResult<SanStorageInfo> {
         let node = self.config.node.clone();
         let vms = self.list_running_vms().await?;
 
@@ -369,7 +392,12 @@ impl PveSanClient {
                 let sys_path = format!("{prefix}/block/{dev_name}/dm/name");
                 if let Ok(mapped_name) = std::fs::read_to_string(sys_path) {
                     let mapped_name = mapped_name.trim().to_string();
-                    let mpaths = sysfs::find_multipaths_for_dm(&dev_name, &mut HashSet::new());
+                    let mpaths = sysfs::find_multipaths_for_dm(
+                        &dev_name,
+                        &mut HashSet::new(),
+                        mpath_detector,
+                        &prefix,
+                    );
                     if !mpaths.is_empty() {
                         mpath_map.insert(mapped_name, mpaths.clone());
                         mpath_map.insert(dev_name.clone(), mpaths);
@@ -944,6 +972,7 @@ pub fn get_san_storage_info_sync_with_mode(
         handle.block_on(async { client.get_san_storage_info().await })
     } else {
         let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
             .build()
             .map_err(|e| PveSanError::RuntimeError(e.to_string()))?;
         rt.block_on(async { client.get_san_storage_info().await })
@@ -960,6 +989,7 @@ pub fn get_san_storage_info_sync_with_pvesh(
         handle.block_on(async { get_san_storage_info_with_pvesh(node, pvesh_command).await })
     } else {
         let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
             .build()
             .map_err(|e| PveSanError::RuntimeError(e.to_string()))?;
         rt.block_on(async { get_san_storage_info_with_pvesh(node, pvesh_command).await })

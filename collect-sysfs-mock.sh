@@ -28,6 +28,10 @@ for dm_path in /sys/block/dm-*; do
         cp "$dm_path/dm/name" "$TARGET_DIR/block/$dm_name/dm/name"
     fi
 
+    if [ -f "$dm_path/dm/uuid" ]; then
+        cp "$dm_path/dm/uuid" "$TARGET_DIR/block/$dm_name/dm/uuid"
+    fi
+
     # Recreate the slaves directory structure with empty files
     if [ -d "$dm_path/slaves" ]; then
         for slave in "$dm_path/slaves"/*; do

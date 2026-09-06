@@ -20,7 +20,7 @@ pve-san-fenced \- SAN fencing daemon for Proxmox VE
 [\fB\-\-discovery\-backoff\-max\fR \fIseconds\fR]
 .SH DESCRIPTION
 .B pve-san-fenced
-is a daemon that monitors the health of SAN/FC multipath storage devices actively used by running VMs on a Proxmox VE node. If all paths to the storage are lost persistently across multiple cycles, the daemon initiates a reboot or kernel panic using the Linux SysRq trigger to prevent split-brain conditions or VM corruption (fencing).
+is a daemon that monitors the health of SAN/FC multipath storage devices actively used by running VMs on a Proxmox VE node. Multipath devices are identified through the multipathd `show maps json` output, so WWID names, friendly mpathN names and user aliases all work; when multipathd is unreachable, the mpath- device-mapper UUID prefix and the legacy mpath name prefix are used as fallbacks. If all paths to the storage are lost persistently across multiple cycles, the daemon initiates a reboot or kernel panic using the Linux SysRq trigger to prevent split-brain conditions or VM corruption (fencing).
 .SH OPTIONS
 .TP
 .BI \-\-poll\-interval " seconds"
