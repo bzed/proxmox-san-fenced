@@ -31,6 +31,19 @@ fn get_bin_path(name: &str) -> std::path::PathBuf {
 pub mod config;
 pub mod status;
 
+/// Returns `true` if the given multipath map is part of the active LUN set.
+///
+/// Active LUNs are stored as map names or UUIDs; multiple multipath devices
+/// of a single VM are stored as a `+`-joined group.
+pub(crate) fn map_matches_active_lun(map: &MultipathMap, lun: &str) -> bool {
+    if lun.contains('+') {
+        lun.split('+')
+            .any(|part| part == map.name || part == map.uuid)
+    } else {
+        lun == map.name || lun == map.uuid
+    }
+}
+
 #[derive(Deserialize, Debug)]
 pub struct MultipathOutput {
     pub(crate) major_version: Option<u32>,
@@ -457,14 +470,7 @@ impl Fencer {
         let monitored_maps: Vec<&MultipathMap> = maps
             .iter()
             .filter(|map| {
-                let is_active = active_luns.iter().any(|lun| {
-                    if lun.contains('+') {
-                        let parts: Vec<&str> = lun.split('+').collect();
-                        parts.contains(&map.name.as_str()) || parts.contains(&map.uuid.as_str())
-                    } else {
-                        lun == &map.name || lun == &map.uuid
-                    }
-                });
+                let is_active = active_luns.iter().any(|lun| map_matches_active_lun(map, lun));
                 let is_targeted = if self.target_wwids.is_empty() {
                     true
                 } else {

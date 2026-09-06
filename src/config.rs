@@ -1,4 +1,7 @@
+use crate::MultipathMap;
+use log::warn;
 use regex::Regex;
+use std::collections::HashSet;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Token {
@@ -347,10 +350,6 @@ fn get_merged_config_compiled(
     merged
 }
 
-use crate::MultipathMap;
-use log::warn;
-use std::collections::HashSet;
-
 pub fn validate_merged_device_config(merged: &DeviceConfig, fencing_time_sec: u64) -> Vec<String> {
     let mut map_warnings = Vec::new();
 
@@ -464,16 +463,7 @@ pub fn check_maps_config(
 
     let monitored_maps: Vec<&MultipathMap> = maps
         .iter()
-        .filter(|map| {
-            active_luns.iter().any(|lun| {
-                if lun.contains('+') {
-                    let parts: Vec<&str> = lun.split('+').collect();
-                    parts.contains(&map.name.as_str()) || parts.contains(&map.uuid.as_str())
-                } else {
-                    lun == &map.name || lun == &map.uuid
-                }
-            })
-        })
+        .filter(|map| active_luns.iter().any(|lun| crate::map_matches_active_lun(map, lun)))
         .collect();
 
     for map in monitored_maps {
