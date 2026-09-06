@@ -24,8 +24,13 @@ jobs:
         run: |
           dpkg-buildpackage -us -uc
           mkdir -p debian-build
-          cp ../pve-san-fenced_* debian-build/ 2>/dev/null || true
-          cp ../pve-san-fenced-dbgsym_* debian-build/ 2>/dev/null || true
+          shopt -s nullglob
+          files=(../pve-san-fenced_* ../pve-san-fenced-dbgsym_*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No built packages found" >&2
+            exit 1
+          fi
+          cp ${files[@]} debian-build/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
