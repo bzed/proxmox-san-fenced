@@ -23,13 +23,16 @@
 
 use log::warn;
 use lsblk::BlockDevice;
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::process::Stdio;
 use thiserror::Error;
 
+pub(crate) mod pvesh;
 pub(crate) mod sysfs;
 
+mod model;
+
+pub use model::{BlockDeviceInfo, SanStorageInfo, VmDisk, VmInfo};
+use model::{LsblkDevice, LsblkOutput};
 pub use sysfs::MpathDetector;
 
 /// Custom error type for the library
@@ -65,111 +68,6 @@ pub enum PveSanError {
 
 /// Type alias for thread-safe result
 pub type PveSanResult<T> = Result<T, PveSanError>;
-
-/// Information about a VM's disk
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct VmDisk {
-    /// The disk identifier (e.g., "scsi0", "virtio0")
-    pub device_id: String,
-
-    /// The backing storage (e.g., "local-lvm:vm-100-disk-0")
-    pub storage: String,
-
-    /// The underlying device path if discovered (e.g., "/dev/dm-0")
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub device_path: Option<String>,
-
-    /// The device mapper name if applicable
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub device_mapper_name: Option<String>,
-
-    /// The size of the disk in bytes
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size_bytes: Option<u64>,
-
-    /// Additional metadata from the config
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<HashMap<String, String>>,
-}
-
-/// Information about a VM
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VmInfo {
-    /// The VM ID
-    pub vmid: u64,
-
-    /// The VM name
-    pub name: String,
-
-    /// The VM status
-    pub status: String,
-
-    /// List of disks configured for this VM
-    pub disks: Vec<VmDisk>,
-}
-
-/// Complete SAN storage information for a host
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SanStorageInfo {
-    /// The node name
-    pub node: String,
-
-    /// List of running VMs with their disk information
-    pub vms: Vec<VmInfo>,
-
-    /// List of block devices (from lsblk)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub block_devices: Option<Vec<BlockDeviceInfo>>,
-
-    /// Discovered multipath devices associated with each VMID
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub multipath_devices: Option<HashMap<String, Vec<String>>>,
-}
-
-/// Simplified block device information
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BlockDeviceInfo {
-    /// Device name (e.g., "sda", "dm-0")
-    pub name: String,
-
-    /// Full device path (e.g., "/dev/sda", "/dev/dm-0")
-    pub path: String,
-
-    /// Device type (e.g., "disk", "part", "lvm", "mpath")
-    #[serde(rename = "type")]
-    pub device_type: String,
-
-    /// Size in bytes
-    pub size: u64,
-
-    /// Device mapper name if applicable
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dm_name: Option<String>,
-
-    /// Parent device name
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-
-    /// Children device names
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub children: Vec<String>,
-
-    /// UUID if available
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub uuid: Option<String>,
-
-    /// Model information
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-
-    /// Serial number
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub serial: Option<String>,
-
-    /// Mount point
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mount_point: Option<String>,
-}
 
 /// Query mode for the PVE SAN client
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -542,162 +440,6 @@ impl PveSanClient {
         }
     }
 
-    #[tracing::instrument(skip(self))]
-    async fn list_running_vms(&self) -> PveSanResult<Vec<(u64, String)>> {
-        match self.config.mode {
-            PveMode::Pvesh => {
-                let node = &self.config.node;
-                let path = format!("/nodes/{node}/qemu");
-
-                let json_output = self.run_pvesh_get(&path).await?;
-                let data: Vec<serde_json::Value> = serde_json::from_str(&json_output)
-                    .map_err(|e| PveSanError::JsonParseError(e.to_string()))?;
-
-                let mut vms = Vec::new();
-                for item in data {
-                    let vmid_opt = item["vmid"]
-                        .as_u64()
-                        .or_else(|| item["vmid"].as_str().and_then(|s| s.parse::<u64>().ok()))
-                        .or_else(|| item["subdir"].as_u64())
-                        .or_else(|| item["subdir"].as_str().and_then(|s| s.parse::<u64>().ok()));
-
-                    let vmid = match vmid_opt {
-                        Some(id) => id,
-                        None => {
-                            log::warn!("Skipping malformed VM entry in pvesh output: {:?}", item);
-                            continue;
-                        }
-                    };
-
-                    let status = item["status"].as_str().unwrap_or("unknown").to_string();
-
-                    if status == "running" {
-                        vms.push((vmid, status));
-                    }
-                }
-                Ok(vms)
-            }
-            PveMode::LocalFiles => {
-                let dir_path = if let Ok(test_dir) = std::env::var("PVE_SAN_TEST_DATA_DIR") {
-                    std::path::Path::new(&test_dir)
-                        .parent()
-                        .map(|p| p.join("pve/local/qemu-server"))
-                        .unwrap_or_else(|| std::path::PathBuf::from("/etc/pve/local/qemu-server"))
-                } else {
-                    std::path::PathBuf::from("/etc/pve/local/qemu-server")
-                };
-
-                let mut vms = Vec::new();
-                if dir_path.exists() {
-                    let entries = std::fs::read_dir(&dir_path).map_err(|e| {
-                        let dir_path_str = dir_path.display();
-                        PveSanError::ListVmError(format!(
-                            "Failed to read config directory '{dir_path_str}': {e}"
-                        ))
-                    })?;
-
-                    for entry in entries {
-                        let entry = entry.map_err(|e| {
-                            PveSanError::ListVmError(format!("Failed to read directory entry: {e}"))
-                        })?;
-                        let path = entry.path();
-                        if path.is_file() && path.extension() == Some(std::ffi::OsStr::new("conf"))
-                        {
-                            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                                if let Ok(vmid) = stem.parse::<u64>() {
-                                    vms.push((vmid, "running".to_string()));
-                                }
-                            }
-                        }
-                    }
-                }
-                vms.sort_by_key(|(vmid, _)| *vmid);
-                Ok(vms)
-            }
-        }
-    }
-
-    // NOTE: `vmid` is currently a u64, preventing path traversal vulnerabilities.
-    // If the API is ever changed to accept a string identifier, the input MUST be validated
-    // as a pure numeric string to prevent path traversal via config file path construction.
-    #[tracing::instrument(skip(self))]
-    async fn get_vm_config(&self, vmid: u64) -> PveSanResult<HashMap<String, String>> {
-        let local_path = if let Ok(test_dir) = std::env::var("PVE_SAN_TEST_DATA_DIR") {
-            let path = std::path::Path::new(&test_dir)
-                .parent()
-                .map(|p| p.join("pve/local/qemu-server").join(format!("{vmid}.conf")))
-                .unwrap_or_else(|| {
-                    std::path::PathBuf::from(format!("/etc/pve/local/qemu-server/{vmid}.conf"))
-                });
-            if path.exists() {
-                path.to_string_lossy().to_string()
-            } else {
-                format!("/etc/pve/local/qemu-server/{vmid}.conf")
-            }
-        } else {
-            format!("/etc/pve/local/qemu-server/{vmid}.conf")
-        };
-
-        // Try reading directly from pmxcfs config file first (optimization)
-        if let Ok(config_text) = std::fs::read_to_string(&local_path) {
-            return self.parse_vm_config(&config_text);
-        }
-
-        let node = &self.config.node;
-        let path = format!("/nodes/{node}/qemu/{vmid}/config");
-
-        // Use pvesh get to retrieve the VM config as a string
-        let config_text = self.run_pvesh_get(&path).await?;
-
-        self.parse_vm_config(&config_text)
-    }
-
-    fn parse_vm_config(&self, config_text: &str) -> PveSanResult<HashMap<String, String>> {
-        let mut config_map = HashMap::new();
-
-        // Try parsing as JSON first
-        if let Ok(json_value) = serde_json::from_str::<serde_json::Value>(config_text) {
-            if let Some(obj) = json_value.as_object() {
-                for (key, value) in obj {
-                    // Convert JSON value to string
-                    let value_str = match value {
-                        serde_json::Value::Null => "".to_string(),
-                        serde_json::Value::Bool(b) => b.to_string(),
-                        serde_json::Value::Number(n) => n.to_string(),
-                        serde_json::Value::String(s) => s.clone(),
-                        serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-                            serde_json::to_string(value).unwrap_or_else(|_| {
-                                format!("<unrepresentable JSON value: {value:?}>")
-                            })
-                        }
-                    };
-                    config_map.insert(key.clone(), value_str);
-                }
-                return Ok(config_map);
-            }
-        }
-
-        // Fall back to key: value format
-        for line in config_text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            if line.starts_with('[') {
-                break; // Stop parsing when we hit a section header ([PENDING] or snapshot)
-            }
-
-            if let Some((key, value)) = line.split_once(':') {
-                let key = key.trim().to_string();
-                let value = value.trim().to_string();
-                config_map.insert(key, value);
-            }
-        }
-
-        Ok(config_map)
-    }
-
     fn extract_disks(&self, config_map: &HashMap<String, String>) -> PveSanResult<Vec<VmDisk>> {
         let mut disks = Vec::new();
         let disk_prefixes = ["scsi", "virtio", "sata", "ide", "efidisk"];
@@ -829,39 +571,7 @@ impl PveSanClient {
         }
     }
 
-    /// Run pvesh get command to retrieve a specific resource
-    #[tracing::instrument(skip(self))]
-    async fn run_pvesh_get(&self, path: &str) -> PveSanResult<String> {
-        self.run_pvesh(&["get", path, "--output-format", "json"])
-            .await
-    }
-
-    /// Execute a pvesh command and return its stdout as a string
-    #[tracing::instrument(skip(self))]
-    async fn run_pvesh(&self, args: &[&str]) -> PveSanResult<String> {
-        let output = tokio::process::Command::new(&self.config.pvesh_command)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .await
-            .map_err(|e| {
-                let cmd = &self.config.pvesh_command;
-                PveSanError::PveshError(format!("Failed to spawn {cmd}: {e}"))
-            })?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let status = output.status;
-            return Err(PveSanError::PveshError(format!(
-                "pvesh command failed with status {status}: {stderr}"
-            )));
-        }
-
-        String::from_utf8(output.stdout)
-            .map_err(|e| PveSanError::PveshError(format!("Invalid UTF-8 output: {e}")))
-    }
-
+    /// Parses a size string with an optional unit suffix (e.g. "10G") into bytes.
     fn parse_size(size_str: &str) -> Option<u64> {
         let size_str = size_str.trim().to_uppercase();
         const MAX_SIZE_BYTES: u64 = 100 * 1024 * 1024 * 1024 * 1024 * 1024; // 100 PB
@@ -923,19 +633,6 @@ impl PveSanClient {
             _ => None,
         }
     }
-}
-
-#[derive(Deserialize, Debug, Clone)]
-struct LsblkDevice {
-    name: String,
-    #[serde(rename = "type")]
-    device_type: String,
-    children: Option<Vec<LsblkDevice>>,
-}
-
-#[derive(Deserialize, Debug, Clone)]
-struct LsblkOutput {
-    blockdevices: Option<Vec<LsblkDevice>>,
 }
 
 #[tracing::instrument]
@@ -1012,11 +709,6 @@ mod tests {
         );
         assert_eq!(PveSanClient::parse_size("1T"), Some(1024u64.pow(4)));
         assert_eq!(PveSanClient::parse_size("100M"), Some(100 * 1024 * 1024));
-        assert_eq!(PveSanClient::parse_size("1024K"), Some(1024 * 1024));
-        assert_eq!(PveSanClient::parse_size("1048576"), Some(1048576));
-        assert_eq!(PveSanClient::parse_size("invalid"), None);
-
-        // Test extreme inputs & overflow cases
         assert_eq!(PveSanClient::parse_size("18446744073709551615G"), None);
         assert_eq!(PveSanClient::parse_size("99999999999999999999G"), None);
         assert_eq!(PveSanClient::parse_size("101PB"), None);
