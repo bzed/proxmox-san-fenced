@@ -24,13 +24,24 @@ jobs:
         run: |
           dpkg-buildpackage -us -uc
           mkdir -p debian-build
-          shopt -s nullglob
-          files=(../pve-san-fenced_* ../pve-san-fenced-dbgsym_*)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No built packages found" >&2
+          # POSIX sh: unmatched globs stay literal, so verify each match
+          # with [ -f ] and fail when no package was built at all.
+          found_deb=0
+          for f in ../pve-san-fenced_*.deb \
+                   ../pve-san-fenced_*.buildinfo \
+                   ../pve-san-fenced_*.changes \
+                   ../pve-san-fenced-dbgsym_*.deb; do
+            if [ -f "$f" ]; then
+              cp "$f" debian-build/
+              case "$f" in
+                *.deb) found_deb=1 ;;
+              esac
+            fi
+          done
+          if [ "$found_deb" -eq 0 ]; then
+            echo "No built Debian packages found" >&2
             exit 1
           fi
-          cp ${files[@]} debian-build/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
