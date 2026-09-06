@@ -95,7 +95,7 @@ Configuration options can be customized in `/etc/default/pve-san-fenced`:
 - `PVE_SAN_DISCOVERY_BACKOFF_BASE`: Base delay in seconds for the exponential backoff extension (default: 1).
 - `PVE_SAN_DISCOVERY_BACKOFF_MAX`: Maximum additional backoff delay in seconds (default: 30).
 - `PVE_SAN_FENCE_REBOOT_TIMEOUT`: Seconds to wait after sending the terminal SysRq character (`'b'` or `'o'`) before retrying it (default: 10).
-- `PVE_SAN_MAX_RESPONSE_SIZE`: Maximum size in bytes of a multipathd JSON response (default: 104857600, i.e. 100 MB).
+- `PVE_SAN_MAX_RESPONSE_SIZE`: Maximum size in bytes of a multipathd JSON response (default: 33554432, i.e. 32 MB, matching the multipathd reply limit of the transport).
 - `PVE_SAN_SYS_NODES_DIR`: Directory containing Proxmox VE node subdirectories, used to validate the node name at startup (default: `/etc/pve/nodes`).
 
 ### Nagios Monitoring Integration

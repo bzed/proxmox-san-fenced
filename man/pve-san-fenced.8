@@ -137,7 +137,7 @@ Maximum backoff delay in seconds. Corresponds to \fB\-\-discovery\-backoff\-max\
 Seconds to wait after sending the terminal SysRq character ('b' or 'o') before retrying it. If the system does not reboot/power off within this period, the same character is sent again; if the configured sequence contained no terminal character at all, a fallback reboot ('b') is attempted. Default is 10.
 .TP
 .B PVE_SAN_MAX_RESPONSE_SIZE
-Maximum size in bytes of a multipathd JSON response. Responses exceeding this limit are rejected to prevent excessive memory usage. Default is 104857600 (100 MB).
+Maximum size in bytes of a multipathd JSON response. Responses exceeding this limit are rejected to prevent excessive memory usage. Default is 33554432 (32 MB), matching the multipathd reply limit of the transport.
 .TP
 .B PVE_SAN_SYS_NODES_DIR
 Directory containing Proxmox VE node subdirectories, used to validate the node name at startup. Default is /etc/pve/nodes.

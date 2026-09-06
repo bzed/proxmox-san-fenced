@@ -39,10 +39,13 @@ pub struct MultipathOutput {
 }
 
 pub fn parse_multipathd_response(response_json: &str) -> Option<Vec<MultipathMap>> {
+    // The multipathd transport in libmultipath never delivers more than
+    // MAX_REPLY_LEN bytes, so the same value is the natural default here. The
+    // env var exists as an override for tests and unusual setups.
     let max_size = env::var("PVE_SAN_MAX_RESPONSE_SIZE")
         .ok()
         .and_then(|val| val.parse::<usize>().ok())
-        .unwrap_or(100 * 1024 * 1024);
+        .unwrap_or(libmultipath::MAX_REPLY_LEN);
 
     if response_json.len() > max_size {
         warn!("Rejected multipathd response: size exceeds limit of {max_size} bytes");
