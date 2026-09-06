@@ -130,7 +130,17 @@ pub async fn discover_in_use_mpaths(
         let mut maps_by_name_or_uuid = HashMap::new();
         if discovery.debug_mode {
             if let Some(socket) = &discovery.socket_path {
-                match libmultipath::send_multipath_command_to_socket(socket, "show maps json") {
+                let socket = socket.clone();
+                let query_result = tokio::task::spawn_blocking(move || {
+                    libmultipath::send_multipath_command_to_socket(&socket, "show maps json")
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    Err(std::io::Error::other(format!(
+                        "blocking multipathd query task failed: {e}"
+                    )))
+                });
+                match query_result {
                     Ok(response_str) => {
                         if let Ok(output) = serde_json::from_str::<MultipathOutput>(&response_str) {
                             if let Some(maps) = output.maps {

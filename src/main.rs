@@ -582,30 +582,39 @@ async fn main() {
         let active_set = active_data.luns;
         debug!("Current active LUNs set: {active_set:?}");
 
-        // Query multipathd
-        let response =
-            match libmultipath::send_multipath_command_to_socket(&socket, "show maps json") {
-                Ok(res) => {
-                    pve_san_fenced::status::get_status_tracker()
-                        .clear_issue("multipathd_broken");
-                    res
-                }
-                Err(e) => {
-                    let msg = format!("Failed to query multipathd: {e}");
-                    warn!("{msg}");
-                    // A hung or dead multipathd is a condition the operator has
-                    // to see, but it is not a storage failure: monitoring
-                    // reports CRITICAL while fencing stays disabled.
-                    pve_san_fenced::status::get_status_tracker().set_issue(
-                        "multipathd_broken",
-                        pve_san_fenced::status::StatusLevel::Critical,
-                        format!("{msg}. Fencing evaluation is paused."),
-                    );
-                    // Incrementing consecutive failures here could trigger reboot on transient daemon restarts.
-                    // We just log warning as per the specification.
-                    continue;
-                }
-            };
+        // Query multipathd. The synchronous socket client can block for up to
+        // ~6s (connect + reply timeout), so run it on the blocking pool to
+        // keep the async runtime responsive.
+        let socket_for_query = socket.clone();
+        let response = match tokio::task::spawn_blocking(move || {
+            libmultipath::send_multipath_command_to_socket(&socket_for_query, "show maps json")
+        })
+        .await
+        .unwrap_or_else(|e| {
+            Err(std::io::Error::other(format!(
+                "blocking multipathd query task failed: {e}"
+            )))
+        }) {
+            Ok(res) => {
+                pve_san_fenced::status::get_status_tracker().clear_issue("multipathd_broken");
+                res
+            }
+            Err(e) => {
+                let msg = format!("Failed to query multipathd: {e}");
+                warn!("{msg}");
+                // A hung or dead multipathd is a condition the operator has
+                // to see, but it is not a storage failure: monitoring
+                // reports CRITICAL while fencing stays disabled.
+                pve_san_fenced::status::get_status_tracker().set_issue(
+                    "multipathd_broken",
+                    pve_san_fenced::status::StatusLevel::Critical,
+                    format!("{msg}. Fencing evaluation is paused."),
+                );
+                // Incrementing consecutive failures here could trigger reboot on transient daemon restarts.
+                // We just log warning as per the specification.
+                continue;
+            }
+        };
 
         let maps = if let Some(m) = pve_san_fenced::parse_multipathd_response(&response) {
             pve_san_fenced::status::get_status_tracker().clear_issue("multipathd_broken");
@@ -623,7 +632,16 @@ async fn main() {
             continue;
         };
 
-        match libmultipath::send_multipath_command_to_socket(&socket, "show config local") {
+        let socket_for_config = socket.clone();
+        match tokio::task::spawn_blocking(move || {
+            libmultipath::send_multipath_command_to_socket(&socket_for_config, "show config local")
+        })
+        .await
+        .unwrap_or_else(|e| {
+            Err(std::io::Error::other(format!(
+                "blocking multipathd config query task failed: {e}"
+            )))
+        }) {
             Ok(config_response) => {
                 pve_san_fenced::status::get_status_tracker().clear_issue("config_query_error");
                 let fencing_time_sec = max_failures * poll_interval;

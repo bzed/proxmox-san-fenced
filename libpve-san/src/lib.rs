@@ -25,7 +25,7 @@ use log::warn;
 use lsblk::BlockDevice;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use thiserror::Error;
 
 pub(crate) mod sysfs;
@@ -348,12 +348,21 @@ impl PveSanClient {
                 }
                 names
             } else {
-                BlockDevice::list()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|d| d.name.starts_with("dm-"))
-                    .map(|d| d.name)
-                    .collect()
+                match tokio::task::spawn_blocking(BlockDevice::list).await {
+                    Ok(Ok(devices)) => devices
+                        .into_iter()
+                        .filter(|d| d.name.starts_with("dm-"))
+                        .map(|d| d.name)
+                        .collect(),
+                    Ok(Err(e)) => {
+                        warn!("Failed to list block devices via lsblk: {e}");
+                        Vec::new()
+                    }
+                    Err(e) => {
+                        warn!("lsblk blocking task failed: {e}");
+                        Vec::new()
+                    }
+                }
             };
 
             for dev_name in dev_names {
@@ -446,7 +455,7 @@ impl PveSanClient {
             }
         }
 
-        let block_devices = self.get_block_devices()?;
+        let block_devices = self.get_block_devices().await?;
 
         Ok(SanStorageInfo {
             node,
@@ -738,8 +747,11 @@ impl PveSanClient {
         Ok((storage, metadata))
     }
 
-    fn get_block_devices(&self) -> PveSanResult<Vec<BlockDeviceInfo>> {
-        let devices = BlockDevice::list().map_err(|e| PveSanError::LsblkError(e.to_string()))?;
+    async fn get_block_devices(&self) -> PveSanResult<Vec<BlockDeviceInfo>> {
+        let devices = tokio::task::spawn_blocking(BlockDevice::list)
+            .await
+            .map_err(|e| PveSanError::LsblkError(format!("lsblk blocking task failed: {e}")))?
+            .map_err(|e| PveSanError::LsblkError(e.to_string()))?;
 
         Ok(devices
             .into_iter()
@@ -799,11 +811,12 @@ impl PveSanClient {
     /// Execute a pvesh command and return its stdout as a string
     #[tracing::instrument(skip(self))]
     async fn run_pvesh(&self, args: &[&str]) -> PveSanResult<String> {
-        let output = Command::new(&self.config.pvesh_command)
+        let output = tokio::process::Command::new(&self.config.pvesh_command)
             .args(args)
             .stdin(Stdio::null())
             .stderr(Stdio::piped())
             .output()
+            .await
             .map_err(|e| {
                 let cmd = &self.config.pvesh_command;
                 PveSanError::PveshError(format!("Failed to spawn {cmd}: {e}"))
