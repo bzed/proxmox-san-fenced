@@ -8,5 +8,4 @@ authors = ["Bernd Zeimetz <bernd@bzed.de>"]
 
 [dependencies]
 clap = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }

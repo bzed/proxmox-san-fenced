@@ -254,7 +254,6 @@ name = "mpath-mockd"
 version = "0.1.13"
 dependencies = [
  "clap",
- "serde",
  "serde_json",
 ]
 
@@ -331,7 +330,6 @@ name = "pvesh-mock"
 version = "0.1.13"
 dependencies = [
  "clap",
- "serde",
  "serde_json",
 ]
 
