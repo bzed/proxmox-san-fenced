@@ -1838,6 +1838,22 @@ fn test_integration_error_test_data_dir_without_test_mode() {
 }
 
 #[test]
+fn test_integration_error_sys_path_without_test_mode() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = std::process::Command::new(&fencer_bin)
+        .arg("--status-file")
+        .arg("/tmp/test_status_sys_path")
+        .env("PVE_SAN_SYS_PATH", "/tmp/mock-sys")
+        // Note: intentionally excluding --test-mode
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr
+        .contains("PVE_SAN_SYS_PATH is set but daemon is not running in test/dry-run mode"));
+}
+
+#[test]
 fn test_integration_error_status_file_not_absolute() {
     let fencer_bin = get_bin_path("pve-san-fenced");
     let output = std::process::Command::new(&fencer_bin)

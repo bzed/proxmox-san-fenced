@@ -141,6 +141,9 @@ Maximum size in bytes of a multipathd JSON response. Responses exceeding this li
 .TP
 .B PVE_SAN_SYS_NODES_DIR
 Directory containing Proxmox VE node subdirectories, used to validate the node name at startup. Default is /etc/pve/nodes.
+.TP
+.B PVE_SAN_SYS_PATH
+Test-only override for the sysfs root directory. Default is /sys. The daemon refuses to start when this variable is set outside of test/dry-run mode.
 .SH MULTIPATH CONFIGURATION
 For the fencing daemon to operate safely and reliably,
 .B multipathd
