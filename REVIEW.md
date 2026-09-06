@@ -337,3 +337,47 @@ equivalent).
 3. Add a status issue for unparseable responses (H4) - monitoring blind spot.
 4. Address M1-M5 (status leaks, latch-vs-disappearance, SysRq mapping/poweroff).
 5. Clean up the L items opportunistically; align AGENTS.md with reality.
+
+---
+
+## Resolution addendum (2026-09-06)
+
+All findings were either fixed or refuted with a documented rationale.
+Each fix landed as its own commit; the larger multipath detection rework
+was developed on the `fix/h1-multipathd-map-detection` branch and
+merged. Behavior changes are collected in the 0.2.0 version bump.
+
+| Item | Resolution | Commit(s) |
+|---|---|---|
+| H1 | **Fixed** as requested: multipath maps are detected via the `multipathd show maps json` output (map name = dm name), with the `mpath-` dm UUID prefix and the legacy name prefix as fallbacks. Loud warning when running VMs exist but no maps resolve. Covered by new unit and end-to-end WWID-named-map tests. | branch `fix/h1-multipathd-map-detection` (1eb506b, 2f2ea46, merged in 1a01806) |
+| H2 | **Refuted, rationale documented.** multipathd removes paths only after `dev_loss_tmo`, so a responsive multipathd reporting a pathless map means the failure window was missed; latching as broken (including `path_groups` missing, which counts as zero paths) is intentional. | 534e702 |
+| H3 | **Refuted, same rationale** as H2: a group with a missing/empty `paths` array is treated as dead on purpose. | 534e702 |
+| H4 | **Fixed** as requested: unreachable, unresponsive and unparseable multipathd responses now set a CRITICAL status issue; fencing is never triggered from them. Documented in MONITORING.md. | 41844ce |
+| M1 | Fixed: `missing_path_groups_` issues cleared each cycle. | 77d4eb5 |
+| M2 | Fixed: the latch persists across disappearances; contradictory comment replaced. | 37b39b9 |
+| M3 | Fixed: active LUNs missing from the multipathd output count as failed (respecting target-wwids exclusions) and appear in the fencing decision message. | 37b39b9 |
+| M4 | Fixed: mapping follows `drivers/tty/sysrq.c`; 'c' is DUMP (8), 0-9/d/j/k/l/n/q/z accepted, mask-less chars require sysrq=1. | beebbeb |
+| M5 | Fixed: 'o' is terminal like 'b' and never followed by a fallback 'b'. | beebbeb |
+| M6 | **Documented** rather than changed: LocalFiles mode has no runtime state source, so configured VMs are always reported as `running`. Documented on `PveMode::LocalFiles` and in the pve-san-query manpage. | a6413a8 |
+| M7 | Fixed: the daemon persists its poll interval in the status file; `--status` derives the threshold from it. | 55dff90 |
+| M8 | Fixed: backoff now adds to the discovery interval and grows up to `backoff_max`. | 8ad42c7 |
+| M9 | Fixed: multipathd socket queries run via `spawn_blocking`, pvesh via `tokio::process`, lsblk on the blocking pool. | 9679f29 |
+| M10 | Fixed: parser default is `libmultipath::MAX_REPLY_LEN` (32 MB); env var documented as override. | cd8c2f7 |
+| M11 | Fixed: daemon refuses to start with `PVE_SAN_SYS_PATH` set outside test/dry-run mode; variable documented as test-only. | 2a7ab96 |
+| L1 | Fixed: AGENTS.md aligned with the repository (no just/Bazel, Linux-only CI, cargo commands documented). | aa299c9 |
+| L2 | Fixed: libpve-san data model and pvesh plumbing extracted into `model.rs`/`pvesh.rs`; new code goes into new modules. | 05915bc |
+| L3 | Fixed: test-only `get_merged_config` removed; tests use the compiled path. | 002a27a |
+| L4 | Fixed: unsafe fd-based API removed; workspace is unsafe-free. | 337f5f7 |
+| L5 | Fixed: unused serde dependencies dropped from the mock tools. | 9385111 |
+| L6 | Fixed: defaults file and puppet example list all documented variables. | 54e749c |
+| L7 | Fixed: `systemctl reload multipathd`. | 41844ce |
+| L8 | Fixed: `no_path_retry "queue"` warns (D-state risk) and `fast_io_fail_tmo` is parsed and validated. | febebca, c7dc7ec |
+| L9 | Fixed: shared active-LUN matching helper; imports moved to the top. | 84bfa4d |
+| L10 | Fixed: '!' is not a comment; quoted values are a distinct token type. | dd31ab0 |
+| L11 | Fixed: dead `parts.is_empty()` check, unused `PveshNotFound`, misleading first-observation log, target-wwids docs, dm device labeling via dm uuid, test assertion parentheses, env restore in a unit test, `anonymize.py` directory argument, manpage dates. | 7683a80 |
+| CI/packaging | Fixed: package artifact glob failure fails the build; new lint workflow (fmt + clippy); `TimeoutStartSec` removed from the service unit. | 1b1fe85 |
+| Version | Behavior changes released as 0.2.0 (SemVer 2.0.0). | c27e4c1 |
+
+Verification at resolution time: `cargo build --workspace` clean,
+`cargo test --workspace` 155/155 passing, `cargo clippy --workspace
+--all-targets` without warnings, `cargo fmt --check` clean.
