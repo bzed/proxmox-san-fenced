@@ -470,7 +470,9 @@ impl Fencer {
         let monitored_maps: Vec<&MultipathMap> = maps
             .iter()
             .filter(|map| {
-                let is_active = active_luns.iter().any(|lun| map_matches_active_lun(map, lun));
+                let is_active = active_luns
+                    .iter()
+                    .any(|lun| map_matches_active_lun(map, lun));
                 let is_targeted = if self.target_wwids.is_empty() {
                     true
                 } else {
@@ -532,7 +534,7 @@ impl Fencer {
             map_dead_states.insert(map.name.clone(), is_dead);
 
             let prev_dead = self.previous_map_states.insert(map.name.clone(), is_dead);
-            if prev_dead != Some(is_dead) {
+            if prev_dead.is_some() && prev_dead != Some(is_dead) {
                 let status_str = if is_dead {
                     if self.permanently_broken_luns.contains(name) {
                         "FAILED (all paths dead - permanently latched)"
@@ -1243,11 +1245,21 @@ mod tests {
         let mut fencer = Fencer::new(3, HashSet::new());
         let active = HashSet::new();
 
-        // 1. Check size limit (configured to 10MB via env)
+        // 1. Check size limit (configured to 10MB via env), restoring the
+        // previous value afterwards so parallel tests are not affected
+        struct EnvGuard(Option<String>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(val) => std::env::set_var("PVE_SAN_MAX_RESPONSE_SIZE", val),
+                    None => std::env::remove_var("PVE_SAN_MAX_RESPONSE_SIZE"),
+                }
+            }
+        }
+        let _guard = EnvGuard(std::env::var("PVE_SAN_MAX_RESPONSE_SIZE").ok());
         std::env::set_var("PVE_SAN_MAX_RESPONSE_SIZE", "10485760");
         let large_str = " ".repeat(10 * 1024 * 1024 + 1);
         assert!(!fencer.update(&large_str, &active));
-        std::env::remove_var("PVE_SAN_MAX_RESPONSE_SIZE");
 
         // 2. Check recursion limit
         // Deeply nested JSON array/objects to exceed default 128 level limit

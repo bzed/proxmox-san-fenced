@@ -873,7 +873,7 @@ fn test_integration_unresponsive_multipathd_connection_timeout() {
 
     // Verify that connection timeout errors are logged
     assert!(
-        full_logs.contains("Connection") && full_logs.contains("timed out")
+        (full_logs.contains("Connection") && full_logs.contains("timed out"))
             || full_logs.contains("Failed to query multipathd"),
         "Logs did not contain connection timeout error:\n{full_logs}"
     );

@@ -33,7 +33,7 @@ Interval in seconds between rescanning running VMs and storage configurations. D
 Number of consecutive polling failures (where all paths are offline/failed) required before triggering the fencing mechanism. Default is 6.
 .TP
 .BI \-\-target\-wwids " wwids"
-Specific WWIDs to monitor. If not specified, monitors all multipath maps in use by running VMs.
+Specific WWIDs or multipath map names to monitor. If not specified, monitors all multipath maps in use by running VMs.
 .TP
 .BI \-\-socket " path"
 Multipathd socket path to connect to. Default is @/org/kernel/linux/storage/multipathd. Supports both abstract namespace sockets (prefixed with `@`) and standard Unix domain socket files.

@@ -76,7 +76,7 @@ struct Cli {
     #[arg(long, env = "PVE_SAN_MAX_FAILURES", default_value = "6")]
     max_failures: u64,
 
-    /// Specific WWIDs to monitor (if empty, monitors all maps in use by running VMs)
+    /// Specific WWIDs or map names to monitor (if empty, monitors all maps in use by running VMs)
     #[arg(long)]
     target_wwids: Vec<String>,
 

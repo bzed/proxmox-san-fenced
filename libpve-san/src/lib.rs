@@ -61,9 +61,6 @@ pub enum PveSanError {
 
     #[error("Runtime error: {0}")]
     RuntimeError(String),
-
-    #[error("pvesh command not found")]
-    PveshNotFound,
 }
 
 /// Type alias for thread-safe result
@@ -500,12 +497,6 @@ impl PveSanClient {
 
         let parts: Vec<&str> = value.split(',').collect();
 
-        if parts.is_empty() {
-            return Err(PveSanError::ConfigParseError(
-                "Empty disk value".to_string(),
-            ));
-        }
-
         let storage_part = parts[0];
         if let Some((storage_name, volume)) = storage_part.split_once(':') {
             storage = format!("{}:{}", storage_name, volume);
@@ -538,21 +529,35 @@ impl PveSanClient {
         let name = device.name.clone();
         let path = device.fullname.to_string_lossy().to_string();
 
+        // Only device-mapper devices created by multipath carry the `mpath-`
+        // UUID prefix; other dm devices (LVM, crypt) are labeled `dm`. The
+        // mapped name is the content of dm/name, not the kernel dm-N name.
+        let (dm_mapped_name, is_mpath) = if name.starts_with("dm-") {
+            let mapped_name = std::fs::read_to_string(format!("/sys/block/{name}/dm/name"))
+                .map(|s| s.trim().to_string())
+                .ok()
+                .or_else(|| Some(name.clone()));
+            let is_mpath = std::fs::read_to_string(format!("/sys/block/{name}/dm/uuid"))
+                .map(|s| s.trim().starts_with("mpath-"))
+                .unwrap_or(false);
+            (mapped_name, is_mpath)
+        } else {
+            (None, false)
+        };
+
         let device_type = if device.partuuid.is_some() || device.partlabel.is_some() {
             "part".to_string()
-        } else if name.starts_with("dm-") {
+        } else if is_mpath {
             "mpath".to_string()
+        } else if name.starts_with("dm-") {
+            "dm".to_string()
         } else if device.uuid.is_some() {
             "disk".to_string()
         } else {
             "unknown".to_string()
         };
 
-        let dm_name = if name.starts_with("dm-") {
-            Some(name.clone())
-        } else {
-            None
-        };
+        let dm_name = dm_mapped_name;
 
         let size = device
             .capacity()
