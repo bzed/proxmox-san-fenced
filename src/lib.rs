@@ -353,6 +353,7 @@ pub struct Fencer {
     previous_map_states: HashMap<String, bool>,
     had_working_paths: HashSet<String>,
     permanently_broken_luns: HashSet<String>,
+    untargeted_map_ids: HashSet<String>,
 }
 
 impl Fencer {
@@ -365,6 +366,7 @@ impl Fencer {
             previous_map_states: HashMap::new(),
             had_working_paths: HashSet::new(),
             permanently_broken_luns: HashSet::new(),
+            untargeted_map_ids: HashSet::new(),
         }
     }
 
@@ -415,9 +417,20 @@ impl Fencer {
                 } else {
                     self.target_wwids.contains(&map.uuid) || self.target_wwids.contains(&map.name)
                 };
+                if is_active && !is_targeted {
+                    // Remember maps that are in use but excluded via
+                    // target-wwids, so they stay excluded if they vanish from
+                    // the multipathd output later.
+                    self.untargeted_map_ids.insert(map.name.clone());
+                    self.untargeted_map_ids.insert(map.uuid.clone());
+                }
                 is_active && is_targeted
             })
             .collect();
+
+        // untargeted_map_ids is deliberately not pruned against the maps that
+        // are still present: the exclusion must survive the disappearance of
+        // the map. It is bounded by the number of distinct excluded maps seen.
 
         debug!("Monitored maps subset: {:?}", monitored_maps);
 
@@ -474,45 +487,58 @@ impl Fencer {
             }
         }
 
+        // Keep the transition log bounded: previous states are only needed for
+        // maps that are currently monitored.
         let monitored_names: HashSet<&String> = monitored_maps.iter().map(|m| &m.name).collect();
         self.previous_map_states
             .retain(|name, _| monitored_names.contains(name));
-        self.had_working_paths
-            .retain(|name| monitored_names.contains(name));
-        // We do NOT retain permanently_broken_luns, because if a LUN disappears entirely, we still want it broken if it ever reappears? Or if it drops from monitored maps, it's removed.
-        // The user says "if a multipath was in use and all paths had disappeared, we need to reboot". If it's removed from VMs (no longer monitored), we don't care anymore.
-        self.permanently_broken_luns
-            .retain(|name| monitored_names.contains(name));
+        // had_working_paths and permanently_broken_luns are deliberately not
+        // pruned when a map disappears from the multipathd output: once a map
+        // lost all of its paths it stays latched as broken, so a later
+        // reappearance cannot silently resurrect a LUN that was seen fully
+        // broken before.
 
-        if monitored_maps.is_empty() {
+        if active_luns.is_empty() {
             if self.consecutive_failures > 0 {
-                info!("No active maps monitored. Resetting failure counter.");
+                info!("No active LUNs in use by running VMs. Resetting failure counter.");
             }
             self.consecutive_failures = 0;
-            debug!("Fencer cycle result - no monitored maps, consecutive_failures: 0");
+            debug!("Fencer cycle result - no active LUNs, consecutive_failures: 0");
             return false;
         }
 
         let mut has_failed_spanned = false;
         let mut all_groups_failed = true;
+        let mut vanished_luns: Vec<String> = Vec::new();
 
         for lun in active_luns {
-            let group_failed = if lun.contains('+') {
-                let parts: Vec<&str> = lun.split('+').collect();
-                parts.iter().any(|&part| {
-                    monitored_maps
-                        .iter()
-                        .find(|m| m.name == part || m.uuid == part)
-                        .and_then(|m| map_dead_states.get(&m.name).copied())
-                        .unwrap_or(false)
-                })
+            let ids: Vec<&str> = if lun.contains('+') {
+                lun.split('+').collect()
             } else {
-                monitored_maps
-                    .iter()
-                    .find(|m| m.name == *lun || m.uuid == *lun)
-                    .and_then(|m| map_dead_states.get(&m.name).copied())
-                    .unwrap_or(false)
+                vec![lun.as_str()]
             };
+
+            let mut group_failed = false;
+            for id in ids {
+                let Some(map) = maps.iter().find(|m| m.name == id || m.uuid == id) else {
+                    if self.untargeted_map_ids.contains(id) {
+                        // Known but excluded via target-wwids: stays excluded
+                        // even while it is missing from the output.
+                        continue;
+                    }
+                    // The map vanished from the multipathd output while
+                    // discovery still lists it as an active LUN of a running
+                    // VM. multipathd removes maps only after dev_loss_tmo
+                    // exceeded, so the failed state was missed: treat it as
+                    // failed.
+                    group_failed = true;
+                    vanished_luns.push(id.to_string());
+                    continue;
+                };
+                if map_dead_states.get(&map.name).copied().unwrap_or(false) {
+                    group_failed = true;
+                }
+            }
 
             if lun.contains('+') && group_failed {
                 has_failed_spanned = true;
@@ -555,7 +581,7 @@ impl Fencer {
                 };
                 let decision_msg = format!(
                     "DECISION: Rebooting node because monitored multipath maps in use by running VMs have failed. \
-                     Failed monitored maps: {dead_map_names:?}. Active LUNs: {active_luns:?}.{target_msg}"
+                     Failed monitored maps: {dead_map_names:?}. Vanished maps: {vanished_luns:?}. Active LUNs: {active_luns:?}.{target_msg}"
                 );
                 warn!("{decision_msg}");
 
@@ -1043,6 +1069,67 @@ mod tests {
     }
 
     #[test]
+    fn test_fencing_scenario_vanished_map() {
+        let healthy = r#"{"major_version":1,"minor_version":0,"maps":[{"name":"mpatha","uuid":"36001405a415ff6800000000000000000","vend":"NVMe","prod":"X","path_groups":[{"dm_st":"active","paths":[{"dm_st":"active"}]}]}]}"#;
+        let empty_maps = r#"{"major_version":1,"minor_version":0,"maps":[]}"#;
+        let active_luns: HashSet<String> = vec!["mpatha".to_string()].into_iter().collect();
+        let mut fencer = Fencer::new(3, HashSet::new());
+
+        assert!(!fencer.update(healthy, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 0);
+
+        // The map vanishes from the multipathd output while discovery still
+        // reports it as an active LUN: counts as failure until the threshold
+        // is reached.
+        assert!(!fencer.update(empty_maps, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 1);
+        assert!(!fencer.update(empty_maps, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 2);
+        assert!(fencer.update(empty_maps, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 3);
+    }
+
+    #[test]
+    fn test_fencing_scenario_vanished_map_respects_target_wwids() {
+        let healthy = r#"{"major_version":1,"minor_version":0,"maps":[{"name":"mpatha","uuid":"36001405a415ff6800000000000000000","vend":"NVMe","prod":"X","path_groups":[{"dm_st":"active","paths":[{"dm_st":"active"}]}]}]}"#;
+        let empty_maps = r#"{"major_version":1,"minor_version":0,"maps":[]}"#;
+        let active_luns: HashSet<String> = vec!["mpatha".to_string()].into_iter().collect();
+        let mut fencer = Fencer::new(
+            3,
+            vec!["36001405ffffffffffffffffffffffffffff".to_string()]
+                .into_iter()
+                .collect(),
+        );
+
+        assert!(!fencer.update(healthy, &active_luns));
+        // mpatha is excluded via target-wwids and must stay excluded when it
+        // vanishes from the multipathd output.
+        assert!(!fencer.update(empty_maps, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 0);
+    }
+
+    #[test]
+    fn test_permanently_broken_latch_persists_across_disappearance() {
+        let healthy = r#"{"major_version":1,"minor_version":0,"maps":[{"name":"mpatha","uuid":"36001405a415ff6800000000000000000","vend":"NVMe","prod":"X","path_groups":[{"dm_st":"active","paths":[{"dm_st":"active"}]}]}]}"#;
+        let pathless = r#"{"major_version":1,"minor_version":0,"maps":[{"name":"mpatha","uuid":"36001405a415ff6800000000000000000","vend":"NVMe","prod":"X","path_groups":[]}]}"#;
+        let empty_maps = r#"{"major_version":1,"minor_version":0,"maps":[]}"#;
+        let active_luns: HashSet<String> = vec!["mpatha".to_string()].into_iter().collect();
+        let mut fencer = Fencer::new(3, HashSet::new());
+
+        assert!(!fencer.update(healthy, &active_luns));
+        // All paths disappear: the latch engages.
+        assert!(!fencer.update(pathless, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 1);
+        // The map vanishes completely: still a failure.
+        assert!(!fencer.update(empty_maps, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 2);
+        // The map reappears with healthy paths: the latch keeps it dead, the
+        // missed failure window must never be silently resurrected.
+        assert!(fencer.update(healthy, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 3);
+    }
+
+    #[test]
     fn test_fencing_scenario_partial_failure() {
         let active_luns: HashSet<String> = vec!["mpatha".to_string(), "mpathb".to_string()]
             .into_iter()
@@ -1191,39 +1278,24 @@ mod tests {
 
     #[test]
     fn test_fencing_scenario_spanned_vg() {
+        let healthy = r#"{"major_version":1,"minor_version":0,"maps":[{"name":"mpatha","uuid":"36001405a415ff6800000000000000000","vend":"NVMe","prod":"X","path_groups":[{"dm_st":"active","paths":[{"dm_st":"active"}]}]},{"name":"mpathb","uuid":"36001405a415ff6800000000000000001","vend":"NVMe","prod":"X","path_groups":[{"dm_st":"active","paths":[{"dm_st":"active"}]}]}]}"#;
+        let mpatha_failed = r#"{"major_version":1,"minor_version":0,"maps":[{"name":"mpatha","uuid":"36001405a415ff6800000000000000000","vend":"NVMe","prod":"X","path_groups":[{"dm_st":"active","paths":[{"dm_st":"failed"}]}]},{"name":"mpathb","uuid":"36001405a415ff6800000000000000001","vend":"NVMe","prod":"X","path_groups":[{"dm_st":"active","paths":[{"dm_st":"active"}]}]}]}"#;
         let active_luns: HashSet<String> = vec!["mpatha+mpathb".to_string()].into_iter().collect();
 
         // 1. Both mpatha and mpathb are alive -> expect no failure, no fencing
-        let steps_both_healthy = vec![ScenarioStep {
-            multipath_file: "all_active_running.json",
-            active_luns: active_luns.clone(),
-            expected_failures: 0,
-            expected_fencing: false,
-        }];
-        run_scenario(/*max_failures*/ 3, &[], &steps_both_healthy);
+        let mut fencer = Fencer::new(3, HashSet::new());
+        assert!(!fencer.update(healthy, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 0);
 
-        // 2. mpatha fails, mpathb remains healthy -> should trigger fencing since one of the involved multipath devices fails
-        let steps_one_failed = vec![
-            ScenarioStep {
-                multipath_file: "mpatha_active_mpathb_failed.json",
-                active_luns: active_luns.clone(),
-                expected_failures: 1,
-                expected_fencing: false,
-            },
-            ScenarioStep {
-                multipath_file: "mpatha_active_mpathb_failed.json",
-                active_luns: active_luns.clone(),
-                expected_failures: 2,
-                expected_fencing: false,
-            },
-            ScenarioStep {
-                multipath_file: "mpatha_active_mpathb_failed.json",
-                active_luns: active_luns.clone(),
-                expected_failures: 3,
-                expected_fencing: true,
-            },
-        ];
-        run_scenario(/*max_failures*/ 3, &[], &steps_one_failed);
+        // 2. mpatha fails, mpathb remains healthy -> should trigger fencing
+        // since one of the involved multipath devices fails
+        let mut fencer = Fencer::new(3, HashSet::new());
+        assert!(!fencer.update(mpatha_failed, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 1);
+        assert!(!fencer.update(mpatha_failed, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 2);
+        assert!(fencer.update(mpatha_failed, &active_luns));
+        assert_eq!(fencer.consecutive_failures(), 3);
     }
 
     #[test]
