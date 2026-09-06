@@ -1,3 +1,39 @@
+pve-san-fenced (0.2.0) unstable; urgency=medium
+
+  * Detect multipath maps via the multipathd "show maps json" output
+    instead of the "mpath" name prefix heuristic, so WWID-named maps
+    (user_friendly_names no) and user aliases are recognized; dm uuid
+    prefix and legacy name prefix remain as fallbacks
+  * Keep the documented fence-on-pathless-group semantics and document
+    the rationale
+  * Report a broken multipathd (unreachable, unresponsive, unparseable
+    response) as CRITICAL in the status file while explicitly disabling
+    fencing on such data
+  * Treat multipath maps that vanish from the multipathd output while
+    still in use by running VMs as failed, and keep the permanently
+    broken latch across disappearances
+  * Clear stale missing_path_groups status issues each cycle
+  * Correct the SysRq bitmask mapping per the Linux kernel and treat o
+    (poweroff) as a terminal character
+  * Persist the daemon poll interval in the status file so --status
+    derives the outdated threshold from the daemon configuration
+  * Make discovery backoff slow retries down instead of speeding up
+  * Move blocking socket queries and pvesh/lsblk execution off the
+    async runtime threads
+  * Align the multipathd response size limit with the 32 MB transport
+    limit
+  * Refuse to start with a redirected sysfs root outside test/dry-run
+    mode
+  * Warn on no_path_retry "queue" and validate fast_io_fail_tmo
+  * Handle multipath config tokenizer edge cases for exclamations and
+    quoted values matching key names
+  * Split libpve-san into model and pvesh modules, drop the duplicated
+    test-only config merge and the unsafe fd-based test API
+  * Align AGENTS.md with the actual repository setup, update
+    documentation, packaging defaults, and CI
+
+ -- Bernd Zeimetz <bernd@bzed.de>  Sun, 06 Sep 2026 22:00:00 +0200
+
 pve-san-fenced (0.1.13) unstable; urgency=medium
 
   * [da1c557] fix: Remove committed test_parse binary and source from git
