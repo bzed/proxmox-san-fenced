@@ -75,6 +75,11 @@ pub enum PveMode {
     /// Query using pvesh command
     Pvesh,
     /// Query local configuration files only (default)
+    ///
+    /// Local configuration files do not carry runtime state: every configured
+    /// VM is reported with status `running` regardless of whether it is
+    /// actually started. Consumers that need accurate runtime state (for
+    /// example the fencer daemon) must use [`PveMode::Pvesh`].
     #[default]
     LocalFiles,
 }
