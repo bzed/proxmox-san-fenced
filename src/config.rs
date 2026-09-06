@@ -5,7 +5,11 @@ use std::collections::HashSet;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Token {
+    /// An unquoted word (key or unquoted value)
     Word(String),
+    /// A quoted value; in multipath.conf quotes always denote a value,
+    /// never a key or section name
+    QuotedWord(String),
     OpenBrace,
     CloseBrace,
 }
@@ -24,7 +28,7 @@ pub fn tokenize(config: &str) -> Vec<Token> {
                     current_word.push('"');
                 } else {
                     in_quote = false;
-                    tokens.push(Token::Word(current_word.clone()));
+                    tokens.push(Token::QuotedWord(current_word.clone()));
                     current_word.clear();
                 }
             } else {
@@ -38,7 +42,7 @@ pub fn tokenize(config: &str) -> Vec<Token> {
                         current_word.clear();
                     }
                 }
-                '#' | '!' => {
+                '#' => {
                     if !current_word.is_empty() {
                         tokens.push(Token::Word(current_word.clone()));
                         current_word.clear();
@@ -124,7 +128,7 @@ pub fn parse_multipath_config(config_str: &str) -> MultipathConfig {
                                 }
                             }
                             Token::CloseBrace => break,
-                            Token::Word(_) | Token::OpenBrace => {}
+                            Token::Word(_) | Token::QuotedWord(_) | Token::OpenBrace => {}
                         }
                     }
                 }
@@ -134,8 +138,7 @@ pub fn parse_multipath_config(config_str: &str) -> MultipathConfig {
                     config.overrides = parse_block(&mut iter);
                 }
             }
-            Token::Word(_) => {
-                // skip blocks we don't care about
+            Token::Word(_) | Token::QuotedWord(_) => {
                 if let Some(Token::OpenBrace) = iter.next() {
                     let mut depth = 1;
                     while depth > 0 {
@@ -143,7 +146,7 @@ pub fn parse_multipath_config(config_str: &str) -> MultipathConfig {
                             Some(Token::OpenBrace) => depth += 1,
                             Some(Token::CloseBrace) => depth -= 1,
                             None => break,
-                            Some(Token::Word(_)) => {}
+                            Some(Token::Word(_) | Token::QuotedWord(_)) => {}
                         }
                     }
                 }
@@ -194,6 +197,10 @@ fn parse_block(iter: &mut std::iter::Peekable<impl Iterator<Item = Token>>) -> D
             Token::Word(key) if depth == 1 => {
                 let has_val = if let Some(next_token) = iter.peek() {
                     match next_token {
+                        // Quoted words are always values: a quoted string that
+                        // happens to match a key name (e.g. product "features")
+                        // must not be mistaken for the next key.
+                        Token::QuotedWord(_) => true,
                         Token::Word(val) => {
                             if is_known_key(val) {
                                 warn!(
@@ -216,7 +223,7 @@ fn parse_block(iter: &mut std::iter::Peekable<impl Iterator<Item = Token>>) -> D
                 };
 
                 if has_val {
-                    if let Some(Token::Word(val)) = iter.next() {
+                    if let Some(Token::Word(val) | Token::QuotedWord(val)) = iter.next() {
                         match key.as_str() {
                             "vendor" => block.vendor = Some(val),
                             "product" => block.product = Some(val),
@@ -229,7 +236,7 @@ fn parse_block(iter: &mut std::iter::Peekable<impl Iterator<Item = Token>>) -> D
                     }
                 }
             }
-            Token::Word(_) => {}
+            Token::Word(_) | Token::QuotedWord(_) => {}
         }
     }
     block
@@ -463,7 +470,11 @@ pub fn check_maps_config(
 
     let monitored_maps: Vec<&MultipathMap> = maps
         .iter()
-        .filter(|map| active_luns.iter().any(|lun| crate::map_matches_active_lun(map, lun)))
+        .filter(|map| {
+            active_luns
+                .iter()
+                .any(|lun| crate::map_matches_active_lun(map, lun))
+        })
         .collect();
 
     for map in monitored_maps {
@@ -515,6 +526,40 @@ pub fn check_maps_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_quoted_value_matching_key_name() {
+        // A quoted value that exactly matches a known key name must be parsed
+        // as a value, not as the next key.
+        let config_str = r#"
+devices {
+    device {
+        vendor "NVMe"
+        product "features"
+        no_path_retry "device"
+    }
+}
+"#;
+        let config = parse_multipath_config(config_str);
+        assert_eq!(config.devices.len(), 1);
+        assert_eq!(config.devices[0].vendor.as_deref(), Some("NVMe"));
+        assert_eq!(config.devices[0].product.as_deref(), Some("features"));
+        assert_eq!(config.devices[0].no_path_retry.as_deref(), Some("device"));
+    }
+
+    #[test]
+    fn test_exclamation_mark_is_not_a_comment() {
+        // multipath.conf only uses '#' for comments; '!' may appear inside
+        // values and must not truncate them.
+        let tokens = tokenize("no_path_retry 12!\n");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Word("no_path_retry".to_string()),
+                Token::Word("12!".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn test_parse_multipath_config_defaults() {
