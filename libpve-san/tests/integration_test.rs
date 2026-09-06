@@ -525,3 +525,103 @@ fn test_library_sys_traversal_mode() {
         Err(e) => panic!("Failed to get SAN storage info in SysTraversal mode: {e}"),
     }
 }
+
+#[test]
+fn test_wwid_named_map_detection() {
+    // WWID-named multipath maps (user_friendly_names no) must be detected via
+    // the multipathd map list or the dm uuid fallback - never silently missed.
+    let _lock = ENV_LOCK.lock().unwrap();
+    let pvesh_mock = pvesh_mock_path();
+
+    let mock_root = workspace_root().join("target/mock-sys-wwid-test");
+    let _ = std::fs::remove_dir_all(&mock_root);
+    let wwid = "36001405a415ff6800000000000000100";
+
+    // sysfs mock: dm-0 is the WWID-named map, dm-1 the VM disk volume on top
+    let mock_sys = mock_root.join("sys");
+    std::fs::create_dir_all(mock_sys.join("block/dm-0/dm")).unwrap();
+    std::fs::create_dir_all(mock_sys.join("block/dm-1/dm")).unwrap();
+    std::fs::create_dir_all(mock_sys.join("block/dm-1/slaves")).unwrap();
+    std::fs::write(
+        mock_sys.join("block/dm-0/dm/name"),
+        format!(
+            "{wwid}
+"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        mock_sys.join("block/dm-0/dm/uuid"),
+        format!(
+            "mpath-{wwid}
+"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        mock_sys.join("block/dm-1/dm/name"),
+        "teststore-vm--100--disk--0
+",
+    )
+    .unwrap();
+    std::fs::write(mock_sys.join("block/dm-1/slaves/dm-0"), "").unwrap();
+
+    // pvesh mock data: one running VM with a disk on the volume
+    let test_data = mock_root.join("pvesh");
+    std::fs::create_dir_all(test_data.join("get_nodes/config")).unwrap();
+    std::fs::write(
+        test_data.join("get_nodes/pve001_qemu.json"),
+        r#"[{"name":"test-vm","pid":1234,"status":"running","vmid":100}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        test_data.join("get_nodes/config/100.json"),
+        r#"{"scsi0":"teststore:vm-100-disk-0,size=10G"}"#,
+    )
+    .unwrap();
+    std::fs::write(test_data.join("lsblk.json"), r#"{"blockdevices": []}"#).unwrap();
+
+    let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR", "PVE_SAN_SYS_PATH"]);
+    env::set_var("PVE_SAN_TEST_DATA_DIR", &test_data);
+    env::set_var("PVE_SAN_SYS_PATH", &mock_sys);
+
+    let assert_wwid_found = |info: &SanStorageInfo, label: &str| {
+        let vm = info.vms.iter().find(|vm| vm.vmid == 100).unwrap();
+        let disk = &vm.disks[0];
+        assert_eq!(
+            disk.device_mapper_name,
+            Some(wwid.to_string()),
+            "{label}: WWID-named map not resolved"
+        );
+        assert_eq!(disk.device_path, Some(format!("/dev/mapper/{wwid}")));
+    };
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // 1. Detection via the multipathd map list (map name is the WWID)
+    {
+        let detector = libpve_san::MpathDetector::from_map_names([wwid.to_string()]);
+        let client =
+            libpve_san::PveSanClient::with_node_and_pvesh("pve001", pvesh_mock.to_str().unwrap())
+                .unwrap();
+        let info = rt
+            .block_on(client.get_san_storage_info_with_detector(&detector))
+            .unwrap();
+        assert_wwid_found(&info, "multipathd map list");
+    }
+
+    // 2. Detection via the dm uuid fallback (no multipathd data available)
+    {
+        let detector = libpve_san::MpathDetector::new();
+        let client =
+            libpve_san::PveSanClient::with_node_and_pvesh("pve001", pvesh_mock.to_str().unwrap())
+                .unwrap();
+        let info = rt
+            .block_on(client.get_san_storage_info_with_detector(&detector))
+            .unwrap();
+        assert_wwid_found(&info, "dm uuid fallback");
+    }
+}
