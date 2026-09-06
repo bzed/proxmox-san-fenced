@@ -30,6 +30,15 @@
 #   Seconds to wait after sending the reboot SysRq character before retrying.
 # @param max_response_size
 #   Maximum size in bytes of a multipathd JSON response.
+# @param node_name
+#   The name of the local Proxmox VE node (default: system hostname).
+# @param pvesh_command
+#   Command to use for Proxmox VE API queries.
+# @param sys_nodes_dir
+#   Directory containing Proxmox VE node subdirectories, used to validate the
+#   node name at startup.
+# @param status_file
+#   Path to write the Nagios-compatible status file.
 # @param package_name
 #   The name of the package to install.
 # @param service_name
@@ -46,10 +55,14 @@ class pve_san_fenced (
   Integer          $discovery_backoff_base  = 1,
   Integer          $discovery_backoff_max   = 30,
   Integer          $fence_reboot_timeout    = 10,
-  Integer          $max_response_size       = 104857600,
+  Integer          $max_response_size       = 33554432,
   String           $package_name            = 'pve-san-fenced',
   String           $service_name            = 'pve-san-fenced',
   Optional[String] $fence_dry_run           = undef,
+  String           $node_name               = 'pve01',
+  String           $pvesh_command           = 'pvesh',
+  String           $sys_nodes_dir           = '/etc/pve/nodes',
+  String           $status_file             = '/run/pve-san-fenced/status',
 ) {
 
   $config_content = @("CONFIG")
@@ -86,20 +99,33 @@ class pve_san_fenced (
     # Set to true to enable verbose debug logging of discovered VMs, storages, and multipaths on each discovery run
     PVE_SAN_DEBUG=${debug}
 
-    # Maximum consecutive discovery failures before applying exponential backoff (0 = no backoff)
+    # Maximum consecutive discovery failures before extending the retry interval with exponential backoff (0 = no backoff)
     PVE_SAN_DISCOVERY_MAX_RETRIES=${discovery_max_retries}
 
-    # Base delay in seconds for exponential backoff
+    # Base delay in seconds for the exponential backoff extension
     PVE_SAN_DISCOVERY_BACKOFF_BASE=${discovery_backoff_base}
 
-    # Maximum backoff delay in seconds
+    # Maximum additional backoff delay in seconds
     PVE_SAN_DISCOVERY_BACKOFF_MAX=${discovery_backoff_max}
 
-    # Seconds to wait after sending the reboot SysRq character before retrying
+    # Seconds to wait after sending the terminal SysRq character ('b' or 'o') before retrying it
     PVE_SAN_FENCE_REBOOT_TIMEOUT=${fence_reboot_timeout}
 
     # Maximum size in bytes of a multipathd JSON response
     PVE_SAN_MAX_RESPONSE_SIZE=${max_response_size}
+
+    # Name of the local Proxmox VE node (default: system hostname)
+    PVE_SAN_NODE_NAME=${node_name}
+
+    # Command to use for Proxmox VE API queries
+    PVE_SAN_PVESH_COMMAND=${pvesh_command}
+
+    # Directory containing Proxmox VE node subdirectories, used to validate the
+    # node name at startup
+    PVE_SAN_SYS_NODES_DIR=${sys_nodes_dir}
+
+    # Path to write the Nagios-compatible status file
+    PVE_SAN_STATUS_FILE=${status_file}
     |-CONFIG
 
   file { '/etc/default/pve-san-fenced':
