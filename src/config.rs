@@ -230,57 +230,6 @@ fn parse_block(iter: &mut std::iter::Peekable<impl Iterator<Item = Token>>) -> D
     block
 }
 
-pub fn get_merged_config(config: &MultipathConfig, vendor: &str, product: &str) -> DeviceConfig {
-    let mut merged = config.defaults.clone();
-
-    for device in &config.devices {
-        let vendor_match = match &device.vendor {
-            Some(v) => match Regex::new(v) {
-                Ok(re) => re.is_match(vendor),
-                Err(e) => {
-                    warn!("Invalid vendor regex '{}' in devices config: {}", v, e);
-                    false
-                }
-            },
-            None => true, // If not specified, matches any
-        };
-        let product_match = match &device.product {
-            Some(p) => match Regex::new(p) {
-                Ok(re) => re.is_match(product),
-                Err(e) => {
-                    warn!("Invalid product regex '{}' in devices config: {}", p, e);
-                    false
-                }
-            },
-            None => true,
-        };
-
-        if vendor_match && product_match {
-            if device.dev_loss_tmo.is_some() {
-                merged.dev_loss_tmo = device.dev_loss_tmo.clone();
-            }
-            if device.no_path_retry.is_some() {
-                merged.no_path_retry = device.no_path_retry.clone();
-            }
-            if device.polling_interval.is_some() {
-                merged.polling_interval = device.polling_interval;
-            }
-        }
-    }
-
-    if config.overrides.dev_loss_tmo.is_some() {
-        merged.dev_loss_tmo = config.overrides.dev_loss_tmo.clone();
-    }
-    if config.overrides.no_path_retry.is_some() {
-        merged.no_path_retry = config.overrides.no_path_retry.clone();
-    }
-    if config.overrides.polling_interval.is_some() {
-        merged.polling_interval = config.overrides.polling_interval;
-    }
-
-    merged
-}
-
 /// Compiled vendor or product pattern for a device entry.
 ///
 /// `Absent` means no pattern was specified in the config (matches any vendor/product).
@@ -602,7 +551,14 @@ devices {
 }
 "#;
         let parsed = parse_multipath_config(config_str);
-        let merged = get_merged_config(&parsed, "HUAWEI", "XSG1");
+        let compiled = compile_devices(&parsed);
+        let merged = get_merged_config_compiled(
+            &parsed.defaults,
+            &compiled,
+            &parsed.overrides,
+            "HUAWEI",
+            "XSG1",
+        );
         // Should not crash, and should fallback (vendor match fails because Regex "[ " is invalid)
         assert_ne!(merged.dev_loss_tmo.as_deref(), Some("30"));
     }
@@ -648,7 +604,14 @@ overrides {
         assert_eq!(config.overrides, expected_overrides);
 
         // Verify the merging logic with overrides prioritizing over devices
-        let merged = get_merged_config(&config, "HUAWEI", "XSG1");
+        let compiled = compile_devices(&config);
+        let merged = get_merged_config_compiled(
+            &config.defaults,
+            &compiled,
+            &config.overrides,
+            "HUAWEI",
+            "XSG1",
+        );
         let expected_merged = DeviceConfig {
             vendor: None,
             product: None,
