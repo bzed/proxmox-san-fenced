@@ -126,15 +126,15 @@ struct Cli {
     #[arg(long, env = "PVE_SAN_DEBUG")]
     debug: bool,
 
-    /// Maximum number of consecutive discovery failures before applying backoff (0 = no backoff)
+    /// Maximum number of consecutive discovery failures before extending the retry interval with exponential backoff (0 = no backoff)
     #[arg(long, env = "PVE_SAN_DISCOVERY_MAX_RETRIES", default_value = "5")]
     discovery_max_retries: u64,
 
-    /// Base delay in seconds for exponential backoff
+    /// Base delay in seconds for the exponential backoff extension
     #[arg(long, env = "PVE_SAN_DISCOVERY_BACKOFF_BASE", default_value = "1")]
     discovery_backoff_base: u64,
 
-    /// Maximum backoff delay in seconds
+    /// Maximum additional backoff delay in seconds
     #[arg(long, env = "PVE_SAN_DISCOVERY_BACKOFF_MAX", default_value = "30")]
     discovery_backoff_max: u64,
 }
@@ -508,12 +508,15 @@ async fn main() {
                 // Apply exponential backoff if we have consecutive failures and max_retries > 0
                 if consecutive_failures > 0 && max_retries > 0 {
                     if consecutive_failures >= max_retries {
-                        // Calculate backoff delay with exponential growth, capped at backoff_max
+                        // Extend the normal discovery interval by an
+                        // exponentially growing delay capped at backoff_max,
+                        // so retries slow down below the regular interval.
                         let backoff_exp = consecutive_failures.saturating_sub(max_retries);
-                        let backoff_seconds = std::cmp::min(
+                        let backoff_extra = std::cmp::min(
                             backoff_base.saturating_mul(2u64.pow(backoff_exp as u32)),
                             backoff_max,
                         );
+                        let backoff_seconds = discovery_interval + backoff_extra;
                         let msg = format!(
                             "Discovery thread: {consecutive_failures} consecutive failures, backing off for {backoff_seconds} seconds"
                         );

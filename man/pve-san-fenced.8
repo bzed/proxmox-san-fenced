@@ -67,13 +67,13 @@ Query and print the current daemon status from the status file, exiting with the
 Path to write the Nagios-compatible status file. Default is /run/pve-san-fenced/status.
 .TP
 .BI \-\-discovery\-max\-retries " count"
-Maximum number of consecutive discovery failures before applying exponential backoff. Set to 0 to disable backoff entirely. Default is 5.
+Maximum number of consecutive discovery failures before extending the retry interval with exponential backoff. Set to 0 to disable backoff entirely. Default is 5.
 .TP
 .BI \-\-discovery\-backoff\-base " seconds"
-Base delay in seconds for exponential backoff after the retry threshold is exceeded. The delay is base * 2^(failures - max_retries), capped at \fB\-\-discovery\-backoff\-max\fR. Default is 1.
+Base delay in seconds for the exponential backoff extension after the retry threshold is exceeded. The retry interval becomes the normal discovery interval plus base * 2^(failures - max_retries), capped at \fB\-\-discovery\-backoff\-max\fR, so retries slow down instead of speeding up. Default is 1.
 .TP
 .BI \-\-discovery\-backoff\-max " seconds"
-Maximum backoff delay in seconds between discovery attempts. Default is 30.
+Maximum additional backoff delay in seconds added to the discovery interval. Default is 30.
 .SH ENVIRONMENT
 .TP
 .B PVE_SAN_POLL_INTERVAL
@@ -128,7 +128,7 @@ triggering a reboot.
 Maximum number of consecutive discovery failures before applying exponential backoff. Corresponds to \fB\-\-discovery\-max\-retries\fR.
 .TP
 .B PVE_SAN_DISCOVERY_BACKOFF_BASE
-Base delay in seconds for exponential backoff. Corresponds to \fB\-\-discovery\-backoff\-base\fR.
+Base delay in seconds for the exponential backoff extension. Corresponds to \fB\-\-discovery\-backoff\-base\fR.
 .TP
 .B PVE_SAN_DISCOVERY_BACKOFF_MAX
 Maximum backoff delay in seconds. Corresponds to \fB\-\-discovery\-backoff\-max\fR.
