@@ -1,6 +1,22 @@
 # pve-san-fenced project
 
-The goal is to develope a SAN fencing daemon for proxmox, including variouys helper tools.
+The goal is to develop a SAN fencing daemon for Proxmox VE, including various
+helper tools.
+
+## Repository layout
+
+- `src/`: `pve-san-fenced` daemon (monitoring loop, fencer, config checks, status file)
+- `libmultipath/`: multipathd socket client library
+- `libpve-san/`: Proxmox VE VM/disk discovery library (pvesh or local file sources)
+- `tools/`: helper and mock tools (`mpath-query`, `pve-san-query`, `mpath-mockd`, `pvesh-mock`)
+- `test-data/`: real-life captured data used by the tests, never edit it
+- `debian/`, `.github/workflows/`: packaging and CI (Linux only)
+
+## Common commands
+
+- `cargo build --workspace`, `cargo test --workspace`
+- `cargo clippy --workspace --all-targets` and `cargo fmt --check` must pass
+  without warnings before committing.
 
 ## General coding requirements:
 
@@ -14,7 +30,8 @@ The goal is to develope a SAN fencing daemon for proxmox, including variouys hel
   - A method's sole non-self argument is exempt when the method and parameter names match, such as `.enabled(false)` for `fn enabled(&self, enabled: bool)`.
   - Do not add these comments for string or char literals unless the comment adds real clarity; those literals are intentionally exempt from the lint.
   - The parameter name in the comment must exactly match the callee signature.
-  - You can run `just argument-comment-lint` to run the lint check locally. This is powered by Bazel, so running it the first time can be slow if Bazel is not warmed up, though incremental invocations should take <15s. Most of the time, it is best to update the PR and let CI take responsibility for checking this (or run it asynchronously in the background after submitting the PR). Note CI checks all three platforms, which the local run does not.
+  - This repository has no automated check for this convention; apply it
+    manually and watch for it during code review.
 - When possible, make `match` statements exhaustive and avoid wildcard arms.
 - Newly added traits should include doc comments that explain their role and how implementations are expected to use them.
 - Discourage both `#[async_trait]` and `#[allow(async_fn_in_trait)]` in Rust traits.
@@ -40,7 +57,9 @@ The goal is to develope a SAN fencing daemon for proxmox, including variouys hel
     the existing file unless there is a strong documented reason not to.
   - When extracting code from a large module, move the related tests and module/type docs toward
     the new implementation so the invariants stay close to the code that owns them.
-- When running Rust commands (e.g. `just fix` or `just test`) be patient with the command and never try to kill them using the PID. Rust lock can make the execution slow, this is expected.
+- When running Rust commands be patient with them and never try to kill them
+  using the PID. Cargo holds a lock on the build directory, which can make
+  queued commands slow to start, this is expected.
 - Avoid trailing whitespaces. Empty line should only have a linebreak and not be filled with spaces.
 - Never use unsafe c libraries, always choose a pure Rust implementation.
 
@@ -54,9 +73,9 @@ The goal is to develope a SAN fencing daemon for proxmox, including variouys hel
 ## GIT
 
 - Before committing, run `git diff --check` and fix all mentioned issues.
-- Never edit/squash/ammend old commits, either revert them or commit fixes with an appropriate description.
+- Never edit/squash/amend old commits, either revert them or commit fixes with an appropriate description.
 - Commits: First line is a short summary, <= 70 characters. Then an empty line, long description follows then. Be verbose and precise.
-- NEVER remove/revert edits not done by you, leave them untouched and uncommited.
+- NEVER remove/revert edits not done by you, leave them untouched and uncommitted.
 
 ## Planning
 
@@ -69,4 +88,4 @@ The goal is to develope a SAN fencing daemon for proxmox, including variouys hel
 
 ## Documentation
 
-- Always keep existing documenttaion uptodate, create documentation for newly added tools and libraries.
+- Always keep existing documentation up-to-date, create documentation for newly added tools and libraries.
