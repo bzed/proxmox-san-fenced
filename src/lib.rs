@@ -396,6 +396,7 @@ impl Fencer {
         active_luns: &HashSet<String>,
     ) -> bool {
         crate::status::get_status_tracker().clear_issues_with_prefix("missing_dm_st_");
+        crate::status::get_status_tracker().clear_issues_with_prefix("missing_path_groups_");
         debug!("All multipath maps returned from multipathd: {maps:?}");
 
         let monitored_maps: Vec<&MultipathMap> = maps
