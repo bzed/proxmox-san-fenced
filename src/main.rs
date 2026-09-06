@@ -139,15 +139,22 @@ struct Cli {
     discovery_backoff_max: u64,
 }
 
+/// Maps a SysRq character to the kernel `kernel.sysrq` bitmask that enables
+/// its handler, following `drivers/tty/sysrq.c` of the Linux kernel.
+///
+/// Characters with a mask of `0` (`d`, `q`) have no enable mask in the kernel
+/// and are only active when `kernel.sysrq` is set to `1` (enable all).
 fn sysrq_char_to_bit(c: char) -> Option<i32> {
     match c {
-        's' => Some(16),
-        'b' | 'o' => Some(128),
-        'c' => Some(2),
-        'u' => Some(32),
-        'r' => Some(4),
-        'e' | 'i' | 'f' => Some(64),
-        't' | 'p' | 'm' | 'w' => Some(8),
+        '0'..='9' => Some(2),   // SYSRQ_ENABLE_LOG (loglevel control)
+        'k' | 'r' => Some(4),   // SYSRQ_ENABLE_KEYBOARD (SAK, unraw)
+        'c' | 'l' | 'm' | 'p' | 't' | 'w' | 'z' => Some(8), // SYSRQ_ENABLE_DUMP
+        'j' | 's' => Some(16),  // SYSRQ_ENABLE_SYNC
+        'u' => Some(32),        // SYSRQ_ENABLE_REMOUNT
+        'e' | 'f' | 'i' => Some(64), // SYSRQ_ENABLE_SIGNAL
+        'b' | 'o' => Some(128), // SYSRQ_ENABLE_BOOT (reboot, poweroff)
+        'n' => Some(256),       // SYSRQ_ENABLE_RTNICE
+        'd' | 'q' => Some(0),   // no enable mask, requires sysrq=1
         _ => None,
     }
 }
@@ -193,7 +200,15 @@ fn validate_sysrq(sysrq_chars: &str) -> Result<(), String> {
                     } else if val != 1 {
                         for c in chars {
                             if let Some(bit) = sysrq_char_to_bit(c) {
-                                if (val & bit) == 0 {
+                                if bit == 0 {
+                                    let msg = format!("Configured SysRq char '{c}' has no dedicated enable mask in the kernel and only works with {sysrq_path} set to 1 (current value: {val_str})!");
+                                    warn!("CRITICAL: {msg}");
+                                    pve_san_fenced::status::get_status_tracker().set_issue(
+                                        &format!("sysrq_{c}"),
+                                        pve_san_fenced::status::StatusLevel::Warning,
+                                        msg,
+                                    );
+                                } else if (val & bit) == 0 {
                                     let msg = format!("Configured SysRq char '{c}' is disabled by {sysrq_path} bitmask ({val_str})!");
                                     warn!("CRITICAL: {msg}");
                                     pve_san_fenced::status::get_status_tracker().set_issue(
@@ -634,12 +649,15 @@ mod tests {
 
     #[test]
     fn test_sysrq_char_to_bit() {
+        // Bit masks per drivers/tty/sysrq.c of the Linux kernel
         assert_eq!(sysrq_char_to_bit('s'), Some(16));
+        assert_eq!(sysrq_char_to_bit('j'), Some(16));
         assert_eq!(sysrq_char_to_bit('b'), Some(128));
         assert_eq!(sysrq_char_to_bit('o'), Some(128));
-        assert_eq!(sysrq_char_to_bit('c'), Some(2));
+        assert_eq!(sysrq_char_to_bit('c'), Some(8));
         assert_eq!(sysrq_char_to_bit('u'), Some(32));
         assert_eq!(sysrq_char_to_bit('r'), Some(4));
+        assert_eq!(sysrq_char_to_bit('k'), Some(4));
         assert_eq!(sysrq_char_to_bit('e'), Some(64));
         assert_eq!(sysrq_char_to_bit('i'), Some(64));
         assert_eq!(sysrq_char_to_bit('f'), Some(64));
@@ -647,6 +665,14 @@ mod tests {
         assert_eq!(sysrq_char_to_bit('p'), Some(8));
         assert_eq!(sysrq_char_to_bit('m'), Some(8));
         assert_eq!(sysrq_char_to_bit('w'), Some(8));
+        assert_eq!(sysrq_char_to_bit('l'), Some(8));
+        assert_eq!(sysrq_char_to_bit('z'), Some(8));
+        assert_eq!(sysrq_char_to_bit('n'), Some(256));
+        assert_eq!(sysrq_char_to_bit('0'), Some(2));
+        assert_eq!(sysrq_char_to_bit('9'), Some(2));
+        // No dedicated enable mask in the kernel, only works with sysrq=1
+        assert_eq!(sysrq_char_to_bit('d'), Some(0));
+        assert_eq!(sysrq_char_to_bit('q'), Some(0));
         assert_eq!(sysrq_char_to_bit('x'), None);
     }
 

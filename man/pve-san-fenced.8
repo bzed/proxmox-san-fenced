@@ -45,7 +45,7 @@ The name of the local Proxmox VE node. Default is the local hostname. Must exist
 Command or path to use for Proxmox VE API queries. Default is "pvesh".
 .TP
 .BI \-\-sysrq\-char ", " \-\-sysrq\-chars " sequence"
-Comma-separated list of characters to write to /proc/sysrq-trigger when fencing. Default is "s,b" (sync followed by reboot). Any sync ('s') triggers a 1-second sleep to wait for the sync to complete.
+Comma-separated list of characters to write to /proc/sysrq-trigger when fencing. Default is "s,b" (sync followed by reboot). Any sync ('s') triggers a 1-second sleep to wait for the sync to complete. 'b' (reboot) and 'o' (poweroff) are terminal characters: after sending one, the daemon waits PVE_SAN_FENCE_REBOOT_TIMEOUT seconds and retries the same character before falling back to 'b'. The accepted characters are the SysRq keys known to the kernel (0-9, b, c, d, e, f, i, j, k, l, m, n, o, p, q, r, s, t, u, w, z); each is validated against the kernel.sysrq bitmask at startup.
 .TP
 .B \-t ", " \-\-test\-mode
 Run the daemon in test mode. When a fencing decision is reached, the decision is logged but
@@ -134,7 +134,7 @@ Base delay in seconds for exponential backoff. Corresponds to \fB\-\-discovery\-
 Maximum backoff delay in seconds. Corresponds to \fB\-\-discovery\-backoff\-max\fR.
 .TP
 .B PVE_SAN_FENCE_REBOOT_TIMEOUT
-Seconds to wait after sending the reboot SysRq character before retrying. If the system does not reboot within this period, a fallback reboot is attempted. Default is 10.
+Seconds to wait after sending the terminal SysRq character ('b' or 'o') before retrying it. If the system does not reboot/power off within this period, the same character is sent again; if the configured sequence contained no terminal character at all, a fallback reboot ('b') is attempted. Default is 10.
 .TP
 .B PVE_SAN_MAX_RESPONSE_SIZE
 Maximum size in bytes of a multipathd JSON response. Responses exceeding this limit are rejected to prevent excessive memory usage. Default is 104857600 (100 MB).

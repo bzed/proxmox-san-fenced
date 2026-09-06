@@ -306,22 +306,29 @@ pub async fn trigger_fencing(sysrq_char: &str) {
 
     warn!("SAN FENCER: Triggering SysRq Fencing sequence: {chars:?}");
 
-    let mut sent_reboot = false;
+    let mut sent_terminal = false;
     for &c in &chars {
         warn!("SAN FENCER: Sending SysRq '{c}' to sysrq-trigger");
         if let Err(e) = tokio::fs::write("/proc/sysrq-trigger", c.to_string()).await {
             error!("Failed to write '{c}' to sysrq-trigger: {e}");
-        } else if c == 'b' {
-            sent_reboot = true;
+        }
+
+        if c == 'b' || c == 'o' {
+            // Both characters are terminal operations: 'b' reboots, 'o' powers
+            // off. Neither must be followed by a fallback 'b', which would
+            // turn a configured poweroff into a reboot.
+            sent_terminal = true;
             let timeout_secs = match env::var("PVE_SAN_FENCE_REBOOT_TIMEOUT") {
                 Ok(val) => val.parse::<u64>().unwrap_or(10),
                 Err(_) => 10,
             };
-            warn!("SAN FENCER: Sent reboot character 'b'. Waiting {timeout_secs} seconds for system to reboot...");
+            warn!(
+                "SAN FENCER: Sent terminal SysRq '{c}'. Waiting {timeout_secs} seconds for the system to power off/reboot..."
+            );
             tokio::time::sleep(Duration::from_secs(timeout_secs)).await;
-            error!("SAN FENCER: CRITICAL: System did not reboot after {timeout_secs} seconds! Trying 'b' again...");
-            if let Err(err) = tokio::fs::write("/proc/sysrq-trigger", "b").await {
-                error!("Failed to write fallback 'b' to sysrq-trigger: {err}");
+            error!("SAN FENCER: CRITICAL: System did not power off/reboot after {timeout_secs} seconds! Trying '{c}' again...");
+            if let Err(err) = tokio::fs::write("/proc/sysrq-trigger", c.to_string()).await {
+                error!("Failed to write fallback '{c}' to sysrq-trigger: {err}");
             }
         }
 
@@ -331,9 +338,9 @@ pub async fn trigger_fencing(sysrq_char: &str) {
         }
     }
 
-    // Fallback to reboot if 'b' was not sent/attempted
-    if !sent_reboot {
-        warn!("SAN FENCER: Sequence did not contain 'b' or failed to reboot. Attempting fallback reboot ('b')...");
+    // Fallback to reboot if no terminal character ('b' or 'o') was sent
+    if !sent_terminal {
+        warn!("SAN FENCER: Sequence did not contain 'b' or 'o' or failed to reboot. Attempting fallback reboot ('b')...");
         if let Err(err) = tokio::fs::write("/proc/sysrq-trigger", "b").await {
             error!("Failed to write fallback 'b' to sysrq-trigger: {err}");
         }
