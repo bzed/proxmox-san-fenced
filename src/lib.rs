@@ -99,8 +99,11 @@ struct MpathPath {
 /// the multipathd socket path and debug logging of discovered devices.
 #[derive(Debug, Clone)]
 pub struct DiscoveryConfig {
-    /// Multipathd socket path to query for debug logging of device states.
-    /// If `None`, debug logging of per-device states is skipped.
+    /// Multipathd socket path to query for the `show maps json` output used
+    /// to detect multipath maps independently of their naming scheme, plus
+    /// debug logging of device states. If `None`, multipath map detection
+    /// falls back to sysfs data only and debug logging of per-device states
+    /// is skipped.
     socket_path: Option<String>,
     /// When `true`, log each discovered VM, its storage, multipath device, and
     /// current state (active/failed/unknown) on each discovery run.
@@ -125,46 +128,61 @@ pub async fn discover_in_use_mpaths(
     discovery: &DiscoveryConfig,
 ) -> Result<HashSet<String>, Box<dyn std::error::Error + Send + Sync>> {
     let fut = async {
-        // 1. Get VM and storage info using libpve-san
-        let client = libpve_san::PveSanClient::with_node_and_pvesh(node, pvesh_command)?;
-        let storage_info = client.get_san_storage_info().await?;
-        debug!("Discovered storage info: {:?}", storage_info);
-
+        // 0. Query multipathd for the list of multipath maps. The map name is
+        // the device-mapper name of the map, whatever naming scheme is
+        // configured, so it identifies multipath devices during discovery
+        // reliably instead of relying on the legacy `mpath` name prefix
+        // heuristic.
         let mut maps_by_name_or_uuid = HashMap::new();
-        if discovery.debug_mode {
-            if let Some(socket) = &discovery.socket_path {
-                let socket = socket.clone();
-                let query_result = tokio::task::spawn_blocking(move || {
-                    libmultipath::send_multipath_command_to_socket(&socket, "show maps json")
-                })
-                .await
-                .unwrap_or_else(|e| {
-                    Err(std::io::Error::other(format!(
-                        "blocking multipathd query task failed: {e}"
-                    )))
-                });
-                match query_result {
-                    Ok(response_str) => {
-                        if let Ok(output) = serde_json::from_str::<MultipathOutput>(&response_str) {
-                            if let Some(maps) = output.maps {
-                                for map in maps {
-                                    maps_by_name_or_uuid.insert(map.name.clone(), map.clone());
-                                    maps_by_name_or_uuid.insert(map.uuid.clone(), map);
-                                }
-                            }
-                        }
+        let mut multipathd_reachable = false;
+        if let Some(socket_path) = &discovery.socket_path {
+            let socket = socket_path.clone();
+            let query_result = tokio::task::spawn_blocking(move || {
+                libmultipath::send_multipath_command_to_socket(&socket, "show maps json")
+            })
+            .await
+            .unwrap_or_else(|e| {
+                Err(std::io::Error::other(format!(
+                    "blocking multipathd query task failed: {e}"
+                )))
+            });
+            let maps = query_result
+                .ok()
+                .and_then(|response| crate::parse_multipathd_response(&response));
+            match maps {
+                Some(maps) => {
+                    multipathd_reachable = true;
+                    for map in maps {
+                        maps_by_name_or_uuid.insert(map.name.clone(), map.clone());
+                        maps_by_name_or_uuid.insert(map.uuid.clone(), map);
                     }
-                    Err(e) => {
-                        warn!("Debug log mode failed to query multipathd status: {e}");
-                    }
+                }
+                None => {
+                    warn!(
+                        "Failed to query or parse the multipathd map list from '{socket_path}': multipath map detection falls back to sysfs data"
+                    );
                 }
             }
         }
+        let mpath_detector = libpve_san::MpathDetector::from_map_names(
+            maps_by_name_or_uuid.values().map(|map| map.name.clone()),
+        );
+
+        // 1. Get VM and storage info using libpve-san
+        let client = libpve_san::PveSanClient::with_node_and_pvesh(node, pvesh_command)?;
+        let storage_info = client
+            .get_san_storage_info_with_detector(&mpath_detector)
+            .await?;
+        debug!("Discovered storage info: {:?}", storage_info);
 
         // 2. Map running VM disks to their parent multipath devices using storage_info
         let mut active_mpaths = HashSet::new();
+        let mut running_vms_with_disks = 0u64;
         for vm in &storage_info.vms {
             if vm.status == "running" {
+                if !vm.disks.is_empty() {
+                    running_vms_with_disks += 1;
+                }
                 for disk in &vm.disks {
                     if let Some(dm_name) = &disk.device_mapper_name {
                         let mpaths: Vec<String> = dm_name.split(" / ").map(String::from).collect();
@@ -198,6 +216,21 @@ pub async fn discover_in_use_mpaths(
                     }
                 }
             }
+        }
+
+        // Warn loudly when running VMs exist but no multipath devices could
+        // be resolved: the daemon would silently monitor nothing, which most
+        // commonly happens when multipath maps are named unconventionally and
+        // neither multipathd nor sysfs data allows to detect them.
+        if running_vms_with_disks > 0 && active_mpaths.is_empty() {
+            let reason = if !multipathd_reachable {
+                "multipathd was not reachable for the map list and sysfs provides no multipath data"
+            } else {
+                "although multipathd reported maps"
+            };
+            warn!(
+                "Discovery found {running_vms_with_disks} running VM(s) with disks but no multipath devices in use could be resolved ({reason}). The fencer would not protect any LUN! Verify multipathd is running and reachable, and that the VM disks are actually served from multipath maps."
+            );
         }
 
         debug!("Final active multipath set: {active_mpaths:?}");
