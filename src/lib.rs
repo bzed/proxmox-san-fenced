@@ -197,7 +197,16 @@ pub async fn discover_in_use_mpaths(
     }
 }
 
-/// Evaluates if a multipath map has lost all paths
+/// Evaluates if a multipath map has lost all paths.
+///
+/// Missing `dm_st` fields and a missing `path_groups` array are treated as
+/// alive to prevent false fencing on transient multipathd API omissions. A
+/// path group without paths (or with a missing `paths` array) on the other
+/// hand is treated as dead on purpose: multipathd keeps failed paths visible
+/// until `dev_loss_tmo` expires and only removes them afterwards. A
+/// responsive multipathd reporting a pathless group therefore means the
+/// healthy state was already missed and the LUN has to be assumed completely
+/// broken, making fencing the safe outcome.
 pub fn is_map_dead(map: &MultipathMap) -> bool {
     let pgs = match &map.path_groups {
         Some(pgs) => pgs,
@@ -236,6 +245,10 @@ pub fn is_map_dead(map: &MultipathMap) -> bool {
         }
 
         if let Some(paths) = &pg.paths {
+            // A pathless group (or a missing paths array) is deliberately
+            // counted as dead, see the function documentation above. multipathd
+            // removes paths only after dev_loss_tmo, so we must have missed the
+            // time they were marked as failed.
             let mut active_path_found = false;
             for path in paths {
                 if let Some(dm_st) = &path.dm_st {
@@ -421,6 +434,13 @@ impl Fencer {
                 })
                 .unwrap_or(0);
 
+            // Latch maps that lost all their paths: multipathd removes paths
+            // only after dev_loss_tmo exceeded, so a responsive multipathd
+            // reporting a map without any paths means the failed state was
+            // missed in an earlier cycle. Such a LUN is assumed to be totally
+            // broken and must never become healthy again on its own, even if
+            // multipathd stops reporting path_groups temporarily (which counts
+            // as zero paths here by design).
             if total_paths > 0 {
                 self.had_working_paths.insert(map.name.clone());
             } else if total_paths == 0 && self.had_working_paths.contains(&map.name) {
