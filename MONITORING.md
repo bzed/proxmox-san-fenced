@@ -20,7 +20,7 @@ The status check exits with one of the following standard Nagios/Icinga codes:
 |---|---|---|
 | **0** | **OK** | The daemon is running normally and all monitored storage paths are healthy. |
 | **1** | **WARNING** | Non-critical conditions. The fencer continues monitoring, but attention is required (e.g. transient storage failures or config issues). |
-| **2** | **CRITICAL** | Critical health issues. The reboot/fencing sequence has been triggered, or a startup configuration validation failed. |
+| **2** | **CRITICAL** | Critical health issues. The reboot/fencing sequence has been triggered, a startup configuration validation failed, or `multipathd` is broken (unresponsive or returning unparseable responses, which pauses fencing evaluation). |
 | **3** | **UNKNOWN** | Status file is missing, empty, badly formatted, or outdated (indicating the daemon has crashed or hung). |
 
 ---
@@ -117,13 +117,33 @@ The status check exits with one of the following standard Nagios/Icinga codes:
      *(Note: Alternatively, `dev_loss_tmo` can be set to a safe high numeric value as described above).*
   2. Reload `multipathd` to apply:
      ```bash
-     systemctl reload multipath-tools
+     systemctl reload multipathd
      ```
   3. The warning will clear automatically on the next daemon polling cycle once the settings are corrected in `multipathd`.
 
 ---
 
-### 6. CRITICAL - Rebooting node because monitored multipath maps in use by running VMs have failed
+### 6. CRITICAL - Failed to query or parse multipathd response (fencing evaluation paused)
+* **Meaning**: The daemon cannot talk to `multipathd` (connection refused/timeout) or cannot parse its response (invalid JSON, binary garbage, unsupported schema). Fencing evaluation is paused while this condition persists, because decisions must never be based on broken multipathd data. Storage path states are unknown at this time.
+* **Possible Reasons**:
+  * `multipathd` is stopped, hung, or restarting.
+  * The multipathd socket is unreachable or another daemon is listening.
+  * A multipathd version with incompatible `show maps json` output.
+* **Solutions**:
+  1. Check `multipathd` health:
+     ```bash
+     systemctl status multipathd
+     multipathd show maps json
+     ```
+  2. Restart `multipathd` if it is hung:
+     ```bash
+     systemctl restart multipathd
+     ```
+  3. The status clears automatically on the next successful query.
+
+---
+
+### 7. CRITICAL - Rebooting node because monitored multipath maps in use by running VMs have failed
 * **Meaning**: A total storage loss has occurred on a SAN LUN that is currently mapped to one or more running virtual machines. The fencer has initiated the SysRq panic/reboot sequence to prevent VM disk corruption.
 * **Possible Reasons**:
   * Total connection loss to the storage array (e.g. host-bus adapter failure, storage target failure, or SAN fabric disruption).

@@ -711,8 +711,9 @@ fn test_integration_hanging_multipathd() {
         "Fencing should NOT have been triggered during daemon query timeouts:\n{full_logs}"
     );
 
-    // Verify status file is WARNING due to hanging multipathd query
-    assert_status_file(&status_path, "WARNING");
+    // Verify status file is CRITICAL due to hanging multipathd query: a broken
+    // multipathd disables fencing evaluation and must be visible to operators.
+    assert_status_file(&status_path, "CRITICAL");
 }
 
 #[test]
@@ -798,8 +799,9 @@ fn test_integration_unresponsive_multipathd_connection_timeout() {
         "Fencing should NOT have been triggered during connection timeouts:\n{full_logs}"
     );
 
-    // Verify status file is WARNING due to unresponsive multipathd connection timeout
-    assert_status_file(&status_path, "WARNING");
+    // Verify status file is CRITICAL due to unresponsive multipathd: a broken
+    // multipathd disables fencing evaluation and must be visible to operators.
+    assert_status_file(&status_path, "CRITICAL");
 }
 
 #[test]
@@ -873,8 +875,9 @@ fn test_integration_unreachable_multipathd() {
         "Fencing should NOT have been triggered during unreachable errors:\n{full_logs}"
     );
 
-    // Verify status file is WARNING due to unreachable multipathd
-    assert_status_file(&status_path, "WARNING");
+    // Verify status file is CRITICAL due to unreachable multipathd: a broken
+    // multipathd disables fencing evaluation and must be visible to operators.
+    assert_status_file(&status_path, "CRITICAL");
 }
 
 #[test]

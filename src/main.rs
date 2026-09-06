@@ -559,16 +559,20 @@ async fn main() {
         let response =
             match libmultipath::send_multipath_command_to_socket(&socket, "show maps json") {
                 Ok(res) => {
-                    pve_san_fenced::status::get_status_tracker().clear_issue("query_failure");
+                    pve_san_fenced::status::get_status_tracker()
+                        .clear_issue("multipathd_broken");
                     res
                 }
                 Err(e) => {
                     let msg = format!("Failed to query multipathd: {e}");
                     warn!("{msg}");
+                    // A hung or dead multipathd is a condition the operator has
+                    // to see, but it is not a storage failure: monitoring
+                    // reports CRITICAL while fencing stays disabled.
                     pve_san_fenced::status::get_status_tracker().set_issue(
-                        "query_failure",
-                        pve_san_fenced::status::StatusLevel::Warning,
-                        msg,
+                        "multipathd_broken",
+                        pve_san_fenced::status::StatusLevel::Critical,
+                        format!("{msg}. Fencing evaluation is paused."),
                     );
                     // Incrementing consecutive failures here could trigger reboot on transient daemon restarts.
                     // We just log warning as per the specification.
@@ -577,9 +581,18 @@ async fn main() {
             };
 
         let maps = if let Some(m) = pve_san_fenced::parse_multipathd_response(&response) {
+            pve_san_fenced::status::get_status_tracker().clear_issue("multipathd_broken");
             m
         } else {
-            // Parsing failed, skip fencer update to avoid triggering on bad JSON
+            // Parsing failed: skip fencer update to avoid triggering on bad
+            // JSON, but surface the broken multipathd in the status file.
+            let msg = "Failed to parse multipathd response. Fencing evaluation is paused.".to_string();
+            warn!("{msg}");
+            pve_san_fenced::status::get_status_tracker().set_issue(
+                "multipathd_broken",
+                pve_san_fenced::status::StatusLevel::Critical,
+                msg,
+            );
             continue;
         };
 
