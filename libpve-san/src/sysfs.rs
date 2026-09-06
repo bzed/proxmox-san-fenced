@@ -141,9 +141,11 @@ mod tests {
     use std::path::Path;
 
     fn write_mock_sys(name: &str, dm_devices: &[(&str, &str, Option<&str>)]) -> std::path::PathBuf {
-        let temp_dir_path = std::env::current_dir()
-            .unwrap()
-            .join("target/mock-sys-mpath-detector")
+        let temp_dir_path = std::env::temp_dir()
+            .join(format!(
+                "mock-sys-mpath-detector-{}",
+                std::process::id()
+            ))
             .join(name);
         let _ = std::fs::remove_dir_all(&temp_dir_path);
 

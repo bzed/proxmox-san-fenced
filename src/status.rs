@@ -300,7 +300,8 @@ mod tests {
 
     #[test]
     fn test_status_file_contains_poll_interval() {
-        let temp_dir_path = env::temp_dir().join(format!("status-test-interval-{}", std::process::id()));
+        let temp_dir_path =
+            env::temp_dir().join(format!("status-test-interval-{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir_path);
         fs::create_dir_all(&temp_dir_path).unwrap();
         let status_file_path = temp_dir_path.join("pve-san-fenced.status");
@@ -325,10 +326,7 @@ mod tests {
             "OK - Daemon is running normally (poll_interval=60s)
 "
         );
-        assert_eq!(
-            StatusTracker::parse_poll_interval(&content),
-            Some(60)
-        );
+        assert_eq!(StatusTracker::parse_poll_interval(&content), Some(60));
 
         fs::remove_dir_all(&temp_dir_path).ok();
     }
@@ -336,17 +334,26 @@ mod tests {
     #[test]
     fn test_parse_poll_interval() {
         assert_eq!(
-            StatusTracker::parse_poll_interval("OK - Daemon is running normally (poll_interval=5s)
-"),
+            StatusTracker::parse_poll_interval(
+                "OK - Daemon is running normally (poll_interval=5s)
+"
+            ),
             Some(5)
         );
         assert_eq!(
-            StatusTracker::parse_poll_interval("WARNING - x (poll_interval=60s)
-"),
+            StatusTracker::parse_poll_interval(
+                "WARNING - x (poll_interval=60s)
+"
+            ),
             Some(60)
         );
-        assert_eq!(StatusTracker::parse_poll_interval("OK - no interval here
-"), None);
+        assert_eq!(
+            StatusTracker::parse_poll_interval(
+                "OK - no interval here
+"
+            ),
+            None
+        );
         assert_eq!(StatusTracker::parse_poll_interval(""), None);
     }
 }

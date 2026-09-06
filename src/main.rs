@@ -146,15 +146,15 @@ struct Cli {
 /// and are only active when `kernel.sysrq` is set to `1` (enable all).
 fn sysrq_char_to_bit(c: char) -> Option<i32> {
     match c {
-        '0'..='9' => Some(2),   // SYSRQ_ENABLE_LOG (loglevel control)
-        'k' | 'r' => Some(4),   // SYSRQ_ENABLE_KEYBOARD (SAK, unraw)
+        '0'..='9' => Some(2), // SYSRQ_ENABLE_LOG (loglevel control)
+        'k' | 'r' => Some(4), // SYSRQ_ENABLE_KEYBOARD (SAK, unraw)
         'c' | 'l' | 'm' | 'p' | 't' | 'w' | 'z' => Some(8), // SYSRQ_ENABLE_DUMP
-        'j' | 's' => Some(16),  // SYSRQ_ENABLE_SYNC
-        'u' => Some(32),        // SYSRQ_ENABLE_REMOUNT
+        'j' | 's' => Some(16), // SYSRQ_ENABLE_SYNC
+        'u' => Some(32),      // SYSRQ_ENABLE_REMOUNT
         'e' | 'f' | 'i' => Some(64), // SYSRQ_ENABLE_SIGNAL
         'b' | 'o' => Some(128), // SYSRQ_ENABLE_BOOT (reboot, poweroff)
-        'n' => Some(256),       // SYSRQ_ENABLE_RTNICE
-        'd' | 'q' => Some(0),   // no enable mask, requires sysrq=1
+        'n' => Some(256),     // SYSRQ_ENABLE_RTNICE
+        'd' | 'q' => Some(0), // no enable mask, requires sysrq=1
         _ => None,
     }
 }
@@ -361,8 +361,8 @@ async fn main() {
         && !cli.test_mode
         && std::env::var("PVE_SAN_FENCE_DRY_RUN").is_err()
     {
-        let msg = "PVE_SAN_SYS_PATH is set but daemon is not running in test/dry-run mode"
-            .to_string();
+        let msg =
+            "PVE_SAN_SYS_PATH is set but daemon is not running in test/dry-run mode".to_string();
         error!("{msg}");
         pve_san_fenced::status::get_status_tracker().set_issue(
             "config_error",
@@ -637,7 +637,8 @@ async fn main() {
         } else {
             // Parsing failed: skip fencer update to avoid triggering on bad
             // JSON, but surface the broken multipathd in the status file.
-            let msg = "Failed to parse multipathd response. Fencing evaluation is paused.".to_string();
+            let msg =
+                "Failed to parse multipathd response. Fencing evaluation is paused.".to_string();
             warn!("{msg}");
             pve_san_fenced::status::get_status_tracker().set_issue(
                 "multipathd_broken",
