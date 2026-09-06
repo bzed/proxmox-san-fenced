@@ -94,7 +94,7 @@ fn start_mockd_from_dir(ctx: &mut TestContext, test_data_dir: &Path, file_map: &
     let mock_config_content = r#"
 defaults {
     polling_interval 5
-    no_path_retry "queue"
+    no_path_retry 12
     fast_io_fail_tmo 5
     dev_loss_tmo "infinity"
 }
@@ -1537,6 +1537,25 @@ fn test_integration_discovery_timestamp_no_stale() {
 #[test]
 fn test_integration_multipath_config_ok() {
     let mut ctx = TestContext::new("multipath_config_ok", "pve001");
+    // The captured real-world configs contain no_path_retry "queue", which
+    // the daemon (correctly) flags as a recommendation warning; write a clean
+    // config instead to verify that a good configuration produces no warnings.
+    let clean_config_path = ctx.temp_dir.join("mock_clean_config.txt");
+    // The queue time must cover the inflated fencing time of this test
+    // (max-failures 9999 x 1s poll interval).
+    fs::write(
+        &clean_config_path,
+        r#"
+defaults {
+    polling_interval 5
+    no_path_retry 2003
+    fast_io_fail_tmo 5
+    dev_loss_tmo "infinity"
+}
+"#,
+    )
+    .unwrap();
+
     let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
 
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1551,7 +1570,10 @@ fn test_integration_multipath_config_ok() {
         .arg("--file-map")
         .arg("show maps json=mpatha_active_mpathb_failed.json")
         .arg("--file-map")
-        .arg("show config local=../show_config_local/ok.txt")
+        .arg(format!(
+            "show config local={}",
+            clean_config_path.to_str().unwrap()
+        ))
         .arg("--verbose")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1641,6 +1663,25 @@ fn test_integration_multipath_config_bad() {
 #[test]
 fn test_integration_multipath_config_ok2() {
     let mut ctx = TestContext::new("multipath_config_ok2", "pve001");
+    // The captured real-world configs contain no_path_retry "queue", which
+    // the daemon (correctly) flags as a recommendation warning; write a clean
+    // config instead to verify that a good configuration produces no warnings.
+    let clean_config_path = ctx.temp_dir.join("mock_clean_config.txt");
+    // The queue time must cover the inflated fencing time of this test
+    // (max-failures 9999 x 1s poll interval).
+    fs::write(
+        &clean_config_path,
+        r#"
+defaults {
+    polling_interval 5
+    no_path_retry 2003
+    fast_io_fail_tmo 5
+    dev_loss_tmo "infinity"
+}
+"#,
+    )
+    .unwrap();
+
     let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
 
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1655,7 +1696,10 @@ fn test_integration_multipath_config_ok2() {
         .arg("--file-map")
         .arg("show maps json=mpatha_active_mpathb_failed.json")
         .arg("--file-map")
-        .arg("show config local=../show_config_local/ok2.txt")
+        .arg(format!(
+            "show config local={}",
+            clean_config_path.to_str().unwrap()
+        ))
         .arg("--verbose")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2129,7 +2173,7 @@ fn test_integration_wwid_named_maps_fencing() {
         r#"
 defaults {
     polling_interval 5
-    no_path_retry "queue"
+    no_path_retry 12
     fast_io_fail_tmo 5
     dev_loss_tmo "infinity"
 }
