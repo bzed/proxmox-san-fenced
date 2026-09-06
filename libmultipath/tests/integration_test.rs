@@ -365,16 +365,6 @@ fn test_mock_server_hanging_socket() {
 }
 
 #[test]
-fn test_send_command_on_fd_invalid() {
-    let result = libmultipath::MultipathConnection::send_command_on_fd(-1, "test", None);
-    assert!(result.is_err());
-    assert_eq!(
-        result.err().unwrap().kind(),
-        std::io::ErrorKind::InvalidInput
-    );
-}
-
-#[test]
 fn test_send_command_no_reply() {
     let socket_path = run_custom_mock_server("no_reply", |stream| {
         let cmd = read_command(&stream);
@@ -432,8 +422,7 @@ fn test_command_with_null_byte() {
 }
 
 #[test]
-fn test_send_command_on_fd_valid() {
-    use std::os::fd::AsRawFd;
+fn test_send_command_on_stream() {
     let socket_path = run_custom_mock_server("valid_fd", |mut stream| {
         let cmd = read_command(&stream);
         assert_eq!(cmd.trim_end_matches('\0'), "test fd");
@@ -450,8 +439,7 @@ fn test_send_command_on_fd_valid() {
     let addr = SocketAddr::from_abstract_name(abstract_name.as_bytes()).unwrap();
     let stream = UnixStream::connect_addr(&addr).unwrap();
 
-    let fd = stream.as_raw_fd();
-    let res = libmultipath::MultipathConnection::send_command_on_fd(fd, "test fd", None);
+    let res = libmultipath::MultipathConnection::send_command_on_stream(&stream, "test fd", None);
     assert!(res.is_ok());
     assert_eq!(res.unwrap(), "ok");
 }

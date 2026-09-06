@@ -118,37 +118,6 @@ impl MultipathConnection {
         Self::receive_reply_stream(stream)
     }
 
-    /// Compatibility wrapper that sends a command to multipathd on the given file descriptor.
-    ///
-    /// # Arguments
-    ///
-    /// * `fd` - The file descriptor to use for communication
-    /// * `command` - The command string to send
-    /// * `timeout_ms` - Optional timeout in milliseconds for the reply
-    ///
-    /// # Returns
-    ///
-    /// Returns the reply as a String on success.
-    pub fn send_command_on_fd(
-        fd: i32,
-        command: &str,
-        timeout_ms: Option<u64>,
-    ) -> io::Result<String> {
-        if fd < 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Invalid file descriptor",
-            ));
-        }
-        // SAFETY: The caller guarantees fd is valid. We temporarily wrap it in a
-        // ManuallyDrop to prevent the stream destructor from closing it, even if a panic occurs.
-        use std::mem::ManuallyDrop;
-        use std::os::fd::FromRawFd;
-        let stream = unsafe { UnixStream::from_raw_fd(fd) };
-        let stream = ManuallyDrop::new(stream);
-        Self::send_command_on_stream(&stream, command, timeout_ms)
-    }
-
     /// Sends a command without receiving a reply.
     ///
     /// # Arguments
