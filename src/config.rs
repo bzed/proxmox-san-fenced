@@ -88,6 +88,7 @@ pub struct DeviceConfig {
     pub product: Option<String>,
     pub dev_loss_tmo: Option<String>,
     pub no_path_retry: Option<String>,
+    pub fast_io_fail_tmo: Option<String>,
     pub polling_interval: Option<u64>,
 }
 
@@ -218,6 +219,7 @@ fn parse_block(iter: &mut std::iter::Peekable<impl Iterator<Item = Token>>) -> D
                             "product" => block.product = Some(val),
                             "dev_loss_tmo" => block.dev_loss_tmo = Some(val),
                             "no_path_retry" => block.no_path_retry = Some(val),
+                            "fast_io_fail_tmo" => block.fast_io_fail_tmo = Some(val),
                             "polling_interval" => block.polling_interval = val.parse::<u64>().ok(),
                             _ => {}
                         }
@@ -320,6 +322,9 @@ fn get_merged_config_compiled(
             if device.config.no_path_retry.is_some() {
                 merged.no_path_retry = device.config.no_path_retry.clone();
             }
+            if device.config.fast_io_fail_tmo.is_some() {
+                merged.fast_io_fail_tmo = device.config.fast_io_fail_tmo.clone();
+            }
             if device.config.polling_interval.is_some() {
                 merged.polling_interval = device.config.polling_interval;
             }
@@ -331,6 +336,9 @@ fn get_merged_config_compiled(
     }
     if overrides.no_path_retry.is_some() {
         merged.no_path_retry = overrides.no_path_retry.clone();
+    }
+    if overrides.fast_io_fail_tmo.is_some() {
+        merged.fast_io_fail_tmo = overrides.fast_io_fail_tmo.clone();
     }
     if overrides.polling_interval.is_some() {
         merged.polling_interval = overrides.polling_interval;
@@ -351,7 +359,9 @@ pub fn validate_merged_device_config(merged: &DeviceConfig, fencing_time_sec: u6
     let mut queue_time_sec: Option<u64> = None;
 
     match merged.no_path_retry.as_deref() {
-        Some("queue") => {}
+        Some("queue") => {
+            map_warnings.push("no_path_retry is set to 'queue' (queues indefinitely). Expected a safe high numeric value: 'queue' can cause unkillable D-state processes if the node fails to fence or reboot".to_string());
+        }
         Some(val) => {
             if let Ok(num) = val.parse::<u64>() {
                 if num == 0 {
@@ -376,6 +386,37 @@ pub fn validate_merged_device_config(merged: &DeviceConfig, fencing_time_sec: u6
         None => map_warnings.push(
             "no_path_retry is not configured (expected 'queue' or a safe high numeric value)"
                 .to_string(),
+        ),
+    }
+
+    match merged.fast_io_fail_tmo.as_deref() {
+        Some("off") => {
+            map_warnings.push(
+                "fast_io_fail_tmo is set to 'off' (expected a low numeric value like 5)"
+                    .to_string(),
+            );
+        }
+        Some(val) => {
+            if let Ok(num) = val.parse::<u64>() {
+                if let Some(dev_loss) = merged
+                    .dev_loss_tmo
+                    .as_deref()
+                    .and_then(|v| v.parse::<u64>().ok())
+                {
+                    if num >= dev_loss {
+                        map_warnings.push(format!(
+                            "fast_io_fail_tmo ({num}s) must be lower than dev_loss_tmo ({dev_loss}s)"
+                        ));
+                    }
+                }
+            } else {
+                map_warnings.push(format!(
+                    "fast_io_fail_tmo is set to '{val}' instead of a low numeric value like 5"
+                ));
+            }
+        }
+        None => map_warnings.push(
+            "fast_io_fail_tmo is not configured (expected a low numeric value like 5)".to_string(),
         ),
     }
 
@@ -590,6 +631,7 @@ overrides {
             dev_loss_tmo: Some("120".to_string()),
             no_path_retry: Some("queue".to_string()),
             polling_interval: None,
+            fast_io_fail_tmo: None,
         };
         assert_eq!(config.defaults, expected_defaults);
 
@@ -600,6 +642,7 @@ overrides {
             dev_loss_tmo: Some("infinity".to_string()),
             no_path_retry: None,
             polling_interval: None,
+            fast_io_fail_tmo: None,
         };
         assert_eq!(config.overrides, expected_overrides);
 
@@ -618,6 +661,7 @@ overrides {
             dev_loss_tmo: Some("infinity".to_string()),
             no_path_retry: Some("queue".to_string()),
             polling_interval: None,
+            fast_io_fail_tmo: None,
         };
         assert_eq!(merged, expected_merged);
     }
@@ -638,6 +682,7 @@ defaults {
             dev_loss_tmo: Some("120".to_string()),
             no_path_retry: Some("12".to_string()),
             polling_interval: None,
+            fast_io_fail_tmo: None,
         };
         assert_eq!(config.defaults, expected_defaults);
     }
@@ -658,6 +703,7 @@ defaults {
             dev_loss_tmo: None,
             no_path_retry: Some("12".to_string()),
             polling_interval: Some(10),
+            fast_io_fail_tmo: None,
         };
         assert_eq!(config.defaults, expected_defaults);
     }
@@ -666,13 +712,15 @@ defaults {
     fn test_validate_merged_device_config() {
         let fencing_time_sec = 30; // min_queue_time = 45, min_dev_loss_tmo = 90
 
-        // Test: Valid numeric no_path_retry and valid infinity dev_loss_tmo
+        // Test: Valid numeric no_path_retry, valid infinity dev_loss_tmo and
+        // a fast_io_fail_tmo below dev_loss_tmo
         let mut config = DeviceConfig {
             vendor: None,
             product: None,
             dev_loss_tmo: Some("infinity".to_string()),
             no_path_retry: Some("12".to_string()), // 12 * 5 = 60s (>= 45s)
             polling_interval: Some(5),
+            fast_io_fail_tmo: Some("5".to_string()),
         };
         let warnings = validate_merged_device_config(&config, fencing_time_sec);
         assert!(warnings.is_empty());
@@ -742,6 +790,36 @@ defaults {
         assert!(warnings
             .iter()
             .any(|w| w.contains("no_path_retry is not configured")));
+
+        // Test: no_path_retry = queue (D-state risk)
+        config.no_path_retry = Some("queue".to_string());
+        let warnings = validate_merged_device_config(&config, fencing_time_sec);
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("no_path_retry is set to 'queue'")));
+        assert!(warnings.iter().any(|w| w.contains("D-state")));
+
+        // Test: missing fast_io_fail_tmo
+        config.fast_io_fail_tmo = None;
+        let warnings = validate_merged_device_config(&config, fencing_time_sec);
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("fast_io_fail_tmo is not configured")));
+
+        // Test: fast_io_fail_tmo disabled
+        config.fast_io_fail_tmo = Some("off".to_string());
+        let warnings = validate_merged_device_config(&config, fencing_time_sec);
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("fast_io_fail_tmo is set to 'off'")));
+
+        // Test: fast_io_fail_tmo above dev_loss_tmo
+        config.fast_io_fail_tmo = Some("200".to_string());
+        config.dev_loss_tmo = Some("100".to_string());
+        let warnings = validate_merged_device_config(&config, fencing_time_sec);
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("fast_io_fail_tmo (200s) must be lower than dev_loss_tmo (100s)")));
     }
 
     #[test]
@@ -794,6 +872,7 @@ overrides {
             dev_loss_tmo: Some("infinity".to_string()),
             no_path_retry: Some("queue".to_string()),
             polling_interval: None,
+            fast_io_fail_tmo: None,
         };
         assert_eq!(merged, expected);
 
