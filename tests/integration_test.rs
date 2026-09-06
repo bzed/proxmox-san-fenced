@@ -1939,3 +1939,32 @@ fn test_integration_status_cli_outdated_file() {
     assert!(stdout.contains("Status file is outdated"));
     std::fs::remove_file(status_file).unwrap();
 }
+
+#[test]
+fn test_integration_status_cli_outdated_uses_daemon_poll_interval() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let status_file = "/tmp/test_status_outdated_daemon_interval";
+    // The daemon persisted a 60s poll interval, the file is 100 seconds old.
+    // With the querying process's default interval (5s, threshold 30s) this
+    // would falsely be reported as outdated.
+    std::fs::write(
+        status_file,
+        "OK - Daemon is running normally (poll_interval=60s)",
+    )
+    .unwrap();
+
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
+    filetime::set_file_mtime(status_file, filetime::FileTime::from_system_time(past)).unwrap();
+
+    let output = std::process::Command::new(&fencer_bin)
+        .arg("--status")
+        .arg("--status-file")
+        .arg(status_file)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("OK - Daemon is running normally"));
+    std::fs::remove_file(status_file).unwrap();
+}
