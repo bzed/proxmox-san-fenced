@@ -20,6 +20,9 @@
 
 mod cli;
 #[allow(dead_code)]
+#[allow(dead_code)]
+mod maps;
+#[allow(dead_code)]
 mod probe;
 
 use clap::Parser;
