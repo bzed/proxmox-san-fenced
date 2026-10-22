@@ -18,11 +18,11 @@
 //! GNU Affero General Public License for more details.
 //!
 
+// Removed once the capture loop uses every module.
+#![allow(dead_code)]
+
 mod cli;
-#[allow(dead_code)]
-#[allow(dead_code)]
 mod maps;
-#[allow(dead_code)]
 mod probe;
 
 use clap::Parser;
