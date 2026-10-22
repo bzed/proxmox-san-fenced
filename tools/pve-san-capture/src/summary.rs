@@ -1,6 +1,7 @@
 //! Human-readable timeline built from the derived events.
 
 use crate::events::{Event, TimedEvent};
+use crate::kill::{KillOutcome, KillReport};
 
 fn show(value: &Option<String>) -> &str {
     value.as_deref().unwrap_or("-")
@@ -46,12 +47,39 @@ fn describe(event: &Event) -> String {
     }
 }
 
-/// One line per event: `+{secs}.{ms:03}s {description}`.
-pub(crate) fn render_summary(scenario: &str, events: &[TimedEvent]) -> String {
+fn at(t_ms: Option<u64>) -> String {
+    t_ms.map_or("-".to_string(), |t| {
+        format!("+{}.{:03}s", t / 1000, t % 1000)
+    })
+}
+
+/// One line per event: `+{secs}.{ms:03}s {description}`, then the kill section.
+pub(crate) fn render_summary(
+    scenario: &str,
+    events: &[TimedEvent],
+    kill: Option<&KillReport>,
+) -> String {
     let mut out = format!("scenario: {scenario}\n");
     for timed in events {
-        let (secs, ms) = (timed.t_ms / 1000, timed.t_ms % 1000);
-        out.push_str(&format!("+{secs}.{ms:03}s {}\n", describe(&timed.event)));
+        let t = at(Some(timed.t_ms));
+        out.push_str(&format!("{t} {}\n", describe(&timed.event)));
+    }
+    if let Some(report) = kill {
+        let outcome = match &report.outcome {
+            KillOutcome::NotTriggered { reason } => format!("not-triggered: {reason}"),
+            KillOutcome::Refused { reason } => format!("refused: {reason}"),
+            KillOutcome::SentStillAlive => "sent-still-alive".to_string(),
+            KillOutcome::Killed => "killed".to_string(),
+        };
+        out.push_str(&format!(
+            "kill: pid {} map {} ({})\n  triggered: {}\n  sent: {}\n  gone: {}\n  outcome: {outcome}\n",
+            report.pid,
+            report.map,
+            report.when,
+            at(report.triggered_ms),
+            at(report.sent_ms),
+            at(report.gone_ms),
+        ));
     }
     out
 }
@@ -81,10 +109,28 @@ mod tests {
             },
         ];
         assert_eq!(
-            render_summary("all-fc", &events),
+            render_summary("all-fc", &events, None),
             "scenario: all-fc\n\
              +12.345s mpatha queueing: 15 chk -> 67 sec\n\
              +13.000s qemu 10: D -> gone\n"
+        );
+    }
+
+    #[test]
+    fn summary_kill_section() {
+        let report = KillReport {
+            pid: 5,
+            map: "mpatha".to_string(),
+            when: "queueing-off".to_string(),
+            triggered_ms: Some(1000),
+            sent_ms: Some(1000),
+            gone_ms: None,
+            outcome: KillOutcome::SentStillAlive,
+        };
+        assert_eq!(
+            render_summary("s", &[], Some(&report)),
+            "scenario: s\n\
+             kill: pid 5 map mpatha (queueing-off)\n  triggered: +1.000s\n  sent: +1.000s\n  gone: -\n  outcome: sent-still-alive\n"
         );
     }
 }

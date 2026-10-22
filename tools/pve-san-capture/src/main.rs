@@ -24,6 +24,7 @@
 mod anonymize;
 mod cli;
 mod events;
+mod kill;
 mod maps;
 mod output;
 mod probe;
