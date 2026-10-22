@@ -23,10 +23,12 @@
 
 mod anonymize;
 mod cli;
+mod events;
 mod maps;
 mod output;
 mod probe;
 mod sources;
+mod summary;
 
 use clap::Parser;
 
