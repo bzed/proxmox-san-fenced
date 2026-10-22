@@ -21,6 +21,7 @@
 // Removed once the capture loop uses every module.
 #![allow(dead_code)]
 
+mod anonymize;
 mod cli;
 mod maps;
 mod probe;
