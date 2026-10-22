@@ -15,7 +15,6 @@ mod harvest;
 mod placeholder;
 mod scrub;
 
-#[allow(unused_imports)] // Removed once the capture loop uses them.
 pub(crate) use harvest::{
     harvest_lvm, harvest_maps, harvest_nodes, harvest_pvesh_qemu, harvest_san_query,
     harvest_sysfs_files, harvest_vm_config,
@@ -42,15 +41,46 @@ pub(crate) enum ValueKind {
     Tag,
 }
 
+/// How the placeholder of one form of a value derives from the group's base placeholder.
+#[derive(Clone, Copy)]
+enum Derive {
+    Same,
+    /// `0x` + the WWID placeholder without its leading `3` (the lsblk WWN form).
+    WwidAsWwn,
+    /// The WWN placeholder without its `0x`.
+    WithoutHexPrefix,
+    /// dm-escaped: `-` doubled.
+    Escaped,
+}
+
+impl Derive {
+    fn apply(self, base: &str) -> String {
+        match self {
+            Derive::Same => base.to_string(),
+            Derive::WwidAsWwn => format!("0x{}", &base[1..]),
+            Derive::WithoutHexPrefix => base.strip_prefix("0x").unwrap_or(base).to_string(),
+            Derive::Escaped => base.replace('-', "--"),
+        }
+    }
+}
+
+/// All forms of one real value share one placeholder, assigned on first use so
+/// that it can avoid every real value learned until then.
+struct Group {
+    kind: ValueKind,
+    base: Option<String>,
+}
+
 /// Replaces real values by placeholders and finds the ones that slipped through.
 pub(crate) struct Anonymizer {
     enabled: bool,
     counters: HashMap<ValueKind, u64>,
-    /// Every learned form of a real value, with its placeholder.
-    map: HashMap<String, String>,
-    /// The real values of `map`, longest first.
+    groups: Vec<Group>,
+    /// Every learned form of a real value.
+    forms: HashMap<String, (usize, Derive)>,
+    /// The real values of `forms`, longest first.
     ordered: Vec<String>,
-    /// Every placeholder handed out, so placeholders are never learned or scrubbed.
+    /// Every placeholder handed out, so placeholders are never scrubbed again.
     placeholders: HashSet<String>,
     dictionary: OnceCell<Option<Regex>>,
     scrubbers: Vec<Scrubber>,
@@ -70,7 +100,8 @@ impl Anonymizer {
         Self {
             enabled: true,
             counters: HashMap::new(),
-            map: HashMap::new(),
+            groups: Vec::new(),
+            forms: HashMap::new(),
             ordered: Vec::new(),
             placeholders: HashSet::new(),
             dictionary: OnceCell::new(),
@@ -86,27 +117,15 @@ impl Anonymizer {
         }
     }
 
-    fn fresh_placeholder(&mut self, kind: ValueKind, real: &str) -> String {
-        loop {
-            let counter = self.counters.entry(kind).or_insert(0);
-            *counter += 1;
-            let candidate = placeholder::format(kind, *counter);
-            if candidate != real && !self.map.contains_key(&candidate) {
-                return candidate;
-            }
-        }
-    }
-
-    fn insert(&mut self, real: String, placeholder: String) {
-        if self.map.contains_key(&real) {
+    fn insert(&mut self, real: String, group: usize, derive: Derive) {
+        if self.forms.contains_key(&real) {
             return;
         }
         let at = self
             .ordered
             .partition_point(|known| (known.len(), known) > (real.len(), &real));
         self.ordered.insert(at, real.clone());
-        self.placeholders.insert(placeholder.clone());
-        self.map.insert(real, placeholder);
+        self.forms.insert(real, (group, derive));
         self.dictionary = OnceCell::new();
     }
 
@@ -123,30 +142,29 @@ impl Anonymizer {
             ValueKind::Wwid | ValueKind::Wwn | ValueKind::Mac | ValueKind::Uuid
         );
         let existing = self
-            .map
+            .forms
             .get(real)
             .or_else(|| {
-                self.map
+                self.forms
                     .get(&real.to_ascii_lowercase())
                     .filter(|_| hex_kind)
             })
-            .cloned();
-        let placeholder = match existing {
-            Some(placeholder) => placeholder,
-            None => self.fresh_placeholder(kind, real),
-        };
+            .map(|(group, _)| *group);
+        let group = existing.unwrap_or_else(|| {
+            self.groups.push(Group { kind, base: None });
+            self.groups.len() - 1
+        });
 
-        let mut forms = vec![(real.to_string(), placeholder.clone())];
+        let mut forms = vec![(real.to_string(), Derive::Same)];
         if hex_kind {
-            forms.push((real.to_ascii_lowercase(), placeholder.clone()));
-            forms.push((real.to_ascii_uppercase(), placeholder.clone()));
+            forms.push((real.to_ascii_lowercase(), Derive::Same));
+            forms.push((real.to_ascii_uppercase(), Derive::Same));
         }
         match kind {
             ValueKind::Wwid => {
                 if let Some(rest) = real.strip_prefix('3') {
-                    let derived = format!("0x{}", &placeholder[1..]);
                     for rest in [rest.to_ascii_lowercase(), rest.to_ascii_uppercase()] {
-                        forms.push((format!("0x{rest}"), derived.clone()));
+                        forms.push((format!("0x{rest}"), Derive::WwidAsWwn));
                     }
                 }
             }
@@ -155,14 +173,13 @@ impl Anonymizer {
                     .strip_prefix("0x")
                     .or_else(|| real.strip_prefix("0X"))
                     .unwrap_or(real);
-                let bare = placeholder.strip_prefix("0x").unwrap_or(&placeholder);
                 for body in [body.to_ascii_lowercase(), body.to_ascii_uppercase()] {
-                    forms.push((format!("0x{body}"), format!("0x{bare}")));
-                    forms.push((body, bare.to_string()));
+                    forms.push((format!("0x{body}"), Derive::Same));
+                    forms.push((body, Derive::WithoutHexPrefix));
                 }
             }
             ValueKind::VgName | ValueKind::LvName => {
-                forms.push((real.replace('-', "--"), placeholder.replace('-', "--")));
+                forms.push((real.replace('-', "--"), Derive::Escaped));
             }
             ValueKind::Serial
             | ValueKind::NodeName
@@ -177,9 +194,33 @@ impl Anonymizer {
             | ValueKind::Revision
             | ValueKind::Tag => {}
         }
-        for (form, form_placeholder) in forms {
-            self.insert(form, form_placeholder);
+        for (form, derive) in forms {
+            self.insert(form, group, derive);
         }
+    }
+
+    /// The placeholder of a learned form, assigned on first use.
+    ///
+    /// A new placeholder never equals a value learned so far, so output never
+    /// contains something the leak check would flag.
+    fn placeholder_of(&mut self, real: &str) -> String {
+        let (group, derive) = self.forms[real];
+        if self.groups[group].base.is_none() {
+            let kind = self.groups[group].kind;
+            let base = loop {
+                let counter = self.counters.entry(kind).or_insert(0);
+                *counter += 1;
+                let candidate = placeholder::format(kind, *counter);
+                if !self.forms.contains_key(&candidate) {
+                    break candidate;
+                }
+            };
+            self.groups[group].base = Some(base);
+        }
+        let base = self.groups[group].base.as_deref().unwrap_or_default();
+        let placeholder = derive.apply(base);
+        self.placeholders.insert(placeholder.clone());
+        placeholder
     }
 
     fn dictionary(&self) -> Option<&Regex> {
@@ -197,7 +238,7 @@ impl Anonymizer {
     }
 
     /// Byte ranges and real values of every bordered dictionary match in `input`.
-    fn dictionary_matches(&self, input: &[u8]) -> Vec<(usize, usize, &str)> {
+    fn dictionary_matches(&self, input: &[u8]) -> Vec<(usize, usize, String)> {
         let Some(regex) = self.dictionary() else {
             return Vec::new();
         };
@@ -205,11 +246,8 @@ impl Anonymizer {
         let mut pos = 0;
         while let Some(m) = regex.find_at(input, pos) {
             if is_bordered(input, m.start(), m.end()) {
-                let (real, _) = self
-                    .map
-                    .get_key_value(std::str::from_utf8(m.as_bytes()).expect("literal"))
-                    .expect("match is a dictionary entry");
-                found.push((m.start(), m.end(), real.as_str()));
+                let real = String::from_utf8_lossy(m.as_bytes()).into_owned();
+                found.push((m.start(), m.end(), real));
                 pos = m.end();
                 continue;
             }
@@ -219,7 +257,7 @@ impl Anonymizer {
                     && is_bordered(input, m.start(), m.start() + known.len())
             });
             if let Some(known) = shorter {
-                found.push((m.start(), m.start() + known.len(), known.as_str()));
+                found.push((m.start(), m.start() + known.len(), known.clone()));
                 pos = m.start() + known.len();
             } else {
                 pos = m.start() + 1;
@@ -228,12 +266,12 @@ impl Anonymizer {
         found
     }
 
-    fn replace_dictionary(&self, input: &[u8]) -> Vec<u8> {
+    fn replace_dictionary(&mut self, input: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(input.len());
         let mut last = 0;
         for (start, end, real) in self.dictionary_matches(input) {
             out.extend_from_slice(&input[last..start]);
-            out.extend_from_slice(self.map[real].as_bytes());
+            out.extend_from_slice(self.placeholder_of(&real).as_bytes());
             last = end;
         }
         out.extend_from_slice(&input[last..]);
@@ -261,7 +299,7 @@ impl Anonymizer {
             for (start, end, kind, text) in replacements {
                 self.learn(kind, &text);
                 out.extend_from_slice(&input[last..start]);
-                out.extend_from_slice(self.map[&text].as_bytes());
+                out.extend_from_slice(self.placeholder_of(&text).as_bytes());
                 last = end;
             }
             out.extend_from_slice(&input[last..]);
@@ -292,8 +330,11 @@ impl Anonymizer {
         if !self.enabled {
             return Vec::new();
         }
+        // A real value that equals a placeholder issued earlier cannot be told
+        // apart from that placeholder, so it is not reported.
         self.dictionary_matches(data)
             .into_iter()
+            .filter(|(_, _, real)| !self.placeholders.contains(real))
             .map(|(start, _, _)| start)
             .collect()
     }
@@ -352,7 +393,7 @@ mod tests {
         let mut anon = Anonymizer::new();
         anon.learn(ValueKind::StorageId, "storage");
         anon.learn(ValueKind::StorageId, "storage-pool-002");
-        assert_eq!(text(&mut anon, "storage-pool-002:vm"), "san-storage-02:vm");
+        assert_eq!(text(&mut anon, "storage-pool-002:vm"), "san-storage-01:vm");
     }
 
     #[test]
@@ -360,6 +401,28 @@ mod tests {
         let mut anon = Anonymizer::new();
         anon.learn(ValueKind::VmName, "test-vm-001");
         assert_eq!(text(&mut anon, "test-vm-001"), "test-vm-002");
+    }
+
+    #[test]
+    fn placeholders_avoid_values_learned_later() {
+        let mut anon = Anonymizer::new();
+        anon.learn(ValueKind::VmName, "test-vm-001");
+        anon.learn(ValueKind::VmName, "test-vm-002");
+        assert_eq!(
+            text(&mut anon, "test-vm-001 test-vm-002"),
+            "test-vm-003 test-vm-004"
+        );
+        assert_eq!(anon.leaks(b"test-vm-003 test-vm-004"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn issued_placeholder_learned_later_is_not_a_leak() {
+        let mut anon = Anonymizer::new();
+        anon.learn(ValueKind::VmName, "alpha");
+        assert_eq!(text(&mut anon, "alpha"), "test-vm-001");
+        // The real name of another VM happens to equal the placeholder issued above.
+        anon.learn(ValueKind::VmName, "test-vm-001");
+        assert_eq!(anon.leaks(b"test-vm-001 alpha"), vec![12]);
     }
 
     #[test]

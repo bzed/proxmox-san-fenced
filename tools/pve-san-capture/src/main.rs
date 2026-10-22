@@ -18,16 +18,15 @@
 //! GNU Affero General Public License for more details.
 //!
 
-// Removed once the capture loop uses every module.
-#![allow(dead_code)]
-
 mod anonymize;
+mod capture;
 mod cli;
 mod events;
 mod kill;
 mod maps;
 mod output;
 mod probe;
+mod render;
 mod sources;
 mod summary;
 
@@ -39,4 +38,22 @@ fn main() {
         eprintln!("error: {message}");
         std::process::exit(1);
     }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let code = match runtime.block_on(capture::run(cli)) {
+        Ok(capture::RunResult::Clean) => 0,
+        Ok(capture::RunResult::LeakDetected) => {
+            eprintln!("error: real values were found in the output, do not publish this run");
+            2
+        }
+        Err(message) => {
+            eprintln!("error: {message}");
+            1
+        }
+    };
+    // Hung probe threads and children must not delay the exit.
+    runtime.shutdown_background();
+    std::process::exit(code);
 }

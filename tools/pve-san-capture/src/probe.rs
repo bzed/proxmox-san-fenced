@@ -15,6 +15,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
 /// What to run for one probe.
+#[derive(Clone)]
 pub(crate) enum ProbeSpec {
     Command { program: String, args: Vec<String> },
     ReadFiles(Vec<PathBuf>),
