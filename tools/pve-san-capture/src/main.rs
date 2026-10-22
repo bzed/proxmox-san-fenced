@@ -19,6 +19,8 @@
 //!
 
 mod cli;
+#[allow(dead_code)]
+mod probe;
 
 use clap::Parser;
 
