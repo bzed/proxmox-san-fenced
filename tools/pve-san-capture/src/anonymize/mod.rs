@@ -112,9 +112,10 @@ impl Anonymizer {
 
     /// Remember `real` and every derived form of it.
     ///
-    /// Values shorter than three characters and placeholders are ignored.
+    /// Values shorter than three characters are ignored. Callers that find values
+    /// by pattern must not pass placeholders, see `scrub`.
     pub(crate) fn learn(&mut self, kind: ValueKind, real: &str) {
-        if !self.enabled || real.len() < 3 || self.placeholders.contains(real) {
+        if !self.enabled || real.len() < 3 {
             return;
         }
         let hex_kind = matches!(
