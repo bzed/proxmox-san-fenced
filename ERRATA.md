@@ -22,3 +22,22 @@ Collected with `collect-sysfs-mock.sh` from a real Proxmox VE node.
     sysfs unit tests with generated mock trees, and by the daemon
     integration tests. `collect-sysfs-mock.sh` now collects
     `dm/uuid`, so future captures do not have this gap.
+
+## pve-san-capture tests
+
+The tool that records new test data is itself tested before any capture
+exists, so some tests use synthetic data. Captures made with
+`pve-san-capture` will replace it.
+
+- `harvests_lvm_report` (`anonymize/harvest.rs`): there is no capture of
+  `vgs`/`lvs --reportformat json`; the report is written inline in the test.
+- `baseline_sources_cover_spec` (`sources.rs`) and the end-to-end tests in
+  `tools/pve-san-capture/tests/capture_test.rs`: there is no capture of
+  `/sys/class/fc_host` or `/sys/class/fc_remote_ports`; the tests build small
+  synthetic trees.
+- `refuses_kill_on_start_time_mismatch` (`kill.rs`): uses a copy of a real
+  `/proc/<pid>/stat` of a spawned process with a modified start time; there
+  is no capture of QEMU `/proc` files.
+- The end-to-end tests: `pvesh-mock` has no `get /nodes` capture, so the
+  `pvesh_nodes` probe fails there; the `test-data` names are already
+  placeholder-style, so the tests check tags and identifiers instead of names.

@@ -1,3 +1,13 @@
+pve-san-fenced (0.3.0) unstable; urgency=medium
+
+  * Add pve-san-capture, a read-only tool for test nodes that records
+    multipathd, FC sysfs, QEMU process, pvesh, LVM and journal data while
+    FC is cut externally, optionally SIGKILLs one named PID, and writes
+    consistently anonymized files that can be copied into test-data/
+  * Add its man page and install it to /usr/sbin
+
+ -- Bernd Zeimetz <bernd@bzed.de>  Fri, 23 Oct 2026 09:00:00 +0200
+
 pve-san-fenced (0.2.0) unstable; urgency=medium
 
   * Detect multipath maps via the multipathd "show maps json" output

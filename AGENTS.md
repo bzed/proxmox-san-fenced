@@ -8,7 +8,7 @@ helper tools.
 - `src/`: `pve-san-fenced` daemon (monitoring loop, fencer, config checks, status file)
 - `libmultipath/`: multipathd socket client library
 - `libpve-san/`: Proxmox VE VM/disk discovery library (pvesh or local file sources)
-- `tools/`: helper and mock tools (`mpath-query`, `pve-san-query`, `mpath-mockd`, `pvesh-mock`)
+- `tools/`: helper and mock tools (`mpath-query`, `pve-san-query`, `pve-san-capture`, `mpath-mockd`, `pvesh-mock`)
 - `test-data/`: real-life captured data used by the tests, never edit it
 - `debian/`, `.github/workflows/`: packaging and CI (Linux only)
 

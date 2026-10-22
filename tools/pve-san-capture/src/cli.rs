@@ -17,7 +17,7 @@ pub(crate) enum KillWhen {
 #[derive(Parser, Debug)]
 #[command(name = "pve-san-capture")]
 #[command(author = "PVE SAN Fenced")]
-#[command(version = "0.2.0")]
+#[command(version = "0.3.0")]
 #[command(about = "Record SAN outage behaviour on a Proxmox VE test node", long_about = None)]
 pub(crate) struct Cli {
     /// Label of this run; becomes part of the run directory name

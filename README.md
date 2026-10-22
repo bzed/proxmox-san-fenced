@@ -18,6 +18,7 @@ The project consists of the following components:
 - **`libpve-san` (Library)**: A Rust library that queries Proxmox VE VM configurations (either directly from local files or via `pvesh`), resolves disk-to-device mapping using `/sys/block` sysfs traversal and the `lsblk` crate, and returns structured info.
 - **`pve-san-query` (Tool)**: A CLI tool to inspect the local Proxmox node's VM storage mappings in JSON format.
 - **`mpath-query` (Tool)**: A CLI tool that queries `multipathd` using commands like `show maps json` or `show config`.
+- **`pve-san-capture` (Tool)**: A test-node tool that records multipathd, FC, QEMU, pvesh, LVM and journal data during an externally cut FC outage (optionally killing one named PID) and writes anonymized files suitable for `test-data/`.
 - **`mpath-mockd` (Mock Tool)**: A mock socket daemon used in tests to simulate `multipathd` behaviour.
 - **`pvesh-mock` (Mock Tool)**: A mock executable used in tests to simulate `pvesh` output.
 
@@ -112,6 +113,16 @@ The status query exits with the corresponding Nagios-compliant exit codes:
 - `1` (WARNING): Non-critical warnings detected (e.g. transient query/discovery failures, config recommendation warnings, or partial path failure states).
 - `2` (CRITICAL): Non-transient FC storage failure, fencing decision reached, or reboot execution failed.
 - `3` (UNKNOWN): Status file missing, unreadable, or invalid.
+
+## Capturing test data
+
+`pve-san-capture` records what multipathd, the FC transport, LVM and QEMU do during a SAN outage on a test node. Start it as root, cut FC from outside, and stop it with Ctrl-C (or use `--stop-when-settled`):
+
+```
+pve-san-capture --scenario all-fc --stop-when-settled
+```
+
+All output is anonymized and checked for leaks; see `man pve-san-capture` for the scenarios, the output layout and the exit codes. Never commit a run made with `--raw`.
 
 ## Development and Testing
 
