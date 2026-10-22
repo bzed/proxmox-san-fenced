@@ -11,9 +11,15 @@ use std::collections::{HashMap, HashSet};
 
 use regex::bytes::Regex;
 
+mod harvest;
 mod placeholder;
 mod scrub;
 
+#[allow(unused_imports)] // Removed once the capture loop uses them.
+pub(crate) use harvest::{
+    harvest_lvm, harvest_maps, harvest_nodes, harvest_pvesh_qemu, harvest_san_query,
+    harvest_sysfs_files, harvest_vm_config,
+};
 use scrub::Scrubber;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
