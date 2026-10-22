@@ -24,7 +24,9 @@
 mod anonymize;
 mod cli;
 mod maps;
+mod output;
 mod probe;
+mod sources;
 
 use clap::Parser;
 
