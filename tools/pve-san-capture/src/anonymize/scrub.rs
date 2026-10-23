@@ -55,6 +55,8 @@ pub(super) fn scrubbers() -> Vec<Scrubber> {
         // A leading nibble of 0 is not a valid NAA WWN; it is a LUN id like `lun_hex`.
         build(ValueKind::Wwn, "0x[1-9a-f][0-9a-f]{15}", always),
         build(ValueKind::Wwid, "3[0-9a-f]{32}", always),
+        // `wwn-0x6…` style names of a 128-bit NAA identifier.
+        build(ValueKind::Wwid, "0x6[0-9a-f]{31}", always),
         build(
             ValueKind::Ipv4,
             "[0-9]{1,3}(?:[.][0-9]{1,3}){3}",

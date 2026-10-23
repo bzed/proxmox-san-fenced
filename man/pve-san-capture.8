@@ -160,6 +160,9 @@ long outage with many LUNs needs a few MB per minute.
 The \fBvgs\fR arguments of the pvestatd form were taken from the PVE LVM plugin.
 Compare them with \fBlvm_vgs\fR in /usr/share/perl5/PVE/Storage/LVMPlugin.pm on
 the test node before relying on the hang behaviour of \fBvgs_pvestatd\fR.
+The final snapshot runs its probes one after the other, each with the probe
+timeout. If sources hang during an outage, writing the summary can take a
+while; a second Ctrl-C does not shorten it.
 .SH EXIT STATUS
 .TP
 .B 0

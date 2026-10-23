@@ -41,6 +41,20 @@ pub(crate) enum ValueKind {
     Tag,
 }
 
+/// Values never worth learning: they would rewrite JSON literals, PVE paths and unit names.
+const IGNORED_WORDS: [&str; 10] = [
+    "pve",
+    "root",
+    "data",
+    "swap",
+    "local",
+    "local-lvm",
+    "true",
+    "false",
+    "null",
+    "none",
+];
+
 /// How the placeholder of one form of a value derives from the group's base placeholder.
 #[derive(Clone, Copy)]
 enum Derive {
@@ -87,7 +101,8 @@ pub(crate) struct Anonymizer {
 }
 
 fn is_alnum_at(data: &[u8], index: usize) -> bool {
-    data.get(index).is_some_and(u8::is_ascii_alphanumeric)
+    data.get(index)
+        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 /// Whether `data[start..end]` is not part of a longer alphanumeric token.
@@ -134,7 +149,8 @@ impl Anonymizer {
     /// Values shorter than three characters are ignored. Callers that find values
     /// by pattern must not pass placeholders, see `scrub`.
     pub(crate) fn learn(&mut self, kind: ValueKind, real: &str) {
-        if !self.enabled || real.len() < 3 {
+        let numeric = real.bytes().all(|b| b.is_ascii_digit());
+        if !self.enabled || real.len() < 3 || numeric || IGNORED_WORDS.contains(&real) {
             return;
         }
         let hex_kind = matches!(
@@ -423,6 +439,26 @@ mod tests {
         // The real name of another VM happens to equal the placeholder issued above.
         anon.learn(ValueKind::VmName, "test-vm-001");
         assert_eq!(anon.leaks(b"test-vm-001 alpha"), vec![12]);
+    }
+
+    #[test]
+    fn numeric_and_common_words_are_not_learned() {
+        let mut anon = Anonymizer::new();
+        anon.learn(ValueKind::Revision, "4507");
+        anon.learn(ValueKind::VgName, "pve");
+        anon.learn(ValueKind::LvName, "data");
+        anon.learn(ValueKind::StorageId, "local");
+        let json = br#"{"t_ms":4507,"data":"pve","source":"show_config_local"}"#;
+        assert_eq!(anon.anonymize(json), json);
+    }
+
+    #[test]
+    fn long_wwn_form_is_scrubbed() {
+        let mut anon = Anonymizer::new();
+        assert_eq!(
+            text(&mut anon, "wwn-0x600a0980000000000000000000004a52"),
+            "wwn-360000000000000000000000000000001"
+        );
     }
 
     #[test]

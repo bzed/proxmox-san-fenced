@@ -112,7 +112,7 @@ impl KillController {
         }
         let triggered = match (self.cfg.when, target) {
             (KillWhen::Dead, Some(map)) => is_dead(map),
-            (KillWhen::Dead, None) => true,
+            (KillWhen::Dead, None) => self.seen,
             (KillWhen::QueueingOff, Some(map)) => {
                 match map.queueing.as_deref().map(Queueing::parse) {
                     Some(Queueing::Off) => true,
@@ -354,6 +354,19 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         std::fs::remove_dir_all(&proc_root).unwrap();
+    }
+
+    #[test]
+    fn dead_trigger_ignores_a_map_that_was_never_seen() {
+        let mut ctl = KillController::new(
+            config(own_pid(), "mpathzz", KillWhen::Dead, 0),
+            Path::new("/proc"),
+        )
+        .unwrap();
+        assert_eq!(
+            ctl.observe_maps(0, &fixture("all_active_running")),
+            KillAction::Wait
+        );
     }
 
     #[test]
