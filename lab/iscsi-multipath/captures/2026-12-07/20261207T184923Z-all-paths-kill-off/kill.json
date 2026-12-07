@@ -1,0 +1,10 @@
+{
+  "pid": 49687,
+  "map": "mpatha",
+  "when": "queueing-off",
+  "triggered_ms": 96405,
+  "sent_ms": 96405,
+  "zombie_ms": 96405,
+  "gone_ms": 96938,
+  "outcome": "killed"
+}

@@ -1,0 +1,12 @@
+version: 2
+ethernets:
+  mgmt:
+    match: {macaddress: "${PVE_MAC_MGMT}"}
+    set-name: mgmt0
+    dhcp4: true
+  sana:
+    match: {macaddress: "${PVE_MAC_A}"}
+    set-name: sana0
+  sanb:
+    match: {macaddress: "${PVE_MAC_B}"}
+    set-name: sanb0

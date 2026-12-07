@@ -1,0 +1,4 @@
+2026-12-07T19:06:19.152176+00:00 pve001 pvestatd[1111]: command '/sbin/vgs --separator : --noheadings --units b --unbuffered --nosuffix --options vg_name,vg_size,vg_free,lv_count' failed: got timeout
+2026-12-07T19:06:19.156799+00:00 pve001 pvestatd[1111]: status update time (14.438 seconds)
+2026-12-07T19:08:00.014813+00:00 pve001 perl[1111]: submitted notification 00000000-0000-0000-0000-000000000006 to notification queue
+2026-12-07T19:08:29.192090+00:00 pve001 perl[1111]: submitted notification 00000000-0000-0000-0000-000000000007 to notification queue

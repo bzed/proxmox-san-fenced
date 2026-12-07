@@ -1,0 +1,10 @@
+scenario: unset-all-paths
++35.906s mpatha dead: true
++35.906s mpatha paths: 2 -> 0
++35.906s mpatha path sda: dm_st=failed chk_st=faulty
++35.906s mpatha path sdb: dm_st=failed chk_st=faulty
++119.906s mpatha dead: false
++119.906s mpatha paths: 0 -> 1
++119.906s mpatha path sdb: dm_st=active chk_st=ready
++149.905s mpatha paths: 1 -> 2
++149.905s mpatha path sda: dm_st=active chk_st=ready

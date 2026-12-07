@@ -1,0 +1,9 @@
+scenario: no-lvm-filter-fail-all-paths
++35.705s mpatha dead: true
++35.705s mpatha paths: 2 -> 0
++35.705s mpatha path sda: dm_st=failed chk_st=faulty
++35.705s mpatha path sdb: dm_st=failed chk_st=faulty
++84.705s mpatha dead: false
++84.705s mpatha paths: 0 -> 2
++84.705s mpatha path sda: dm_st=active chk_st=ready
++84.705s mpatha path sdb: dm_st=active chk_st=ready

@@ -1,0 +1,14 @@
+#!/bin/bash
+# usage: lssh target|pve [command...]
+# ssh as root to a lab VM with the instance's key and known_hosts.
+# Select another instance with LAB_CONF=/path/to/conf.
+set -euo pipefail
+# shellcheck source=lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+[[ $# -ge 1 ]] || {
+    echo "usage: lssh target|pve [command...]" >&2
+    exit 2
+}
+node=$1
+shift
+exec ssh "${SSH_OPTS[@]}" "root@$(node_ip "$node")" "$@"

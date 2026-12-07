@@ -1,0 +1,5 @@
+scenario: no-lvm-filter-single-path
++34.462s mpatha paths: 2 -> 1
++34.462s mpatha path sdb: dm_st=failed chk_st=faulty
++84.462s mpatha paths: 1 -> 2
++84.462s mpatha path sdb: dm_st=active chk_st=ready

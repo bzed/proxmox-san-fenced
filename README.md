@@ -124,6 +124,8 @@ pve-san-capture --scenario all-fc --stop-when-settled
 
 All output is anonymized and checked for leaks; see `man pve-san-capture` for the scenarios, the output layout and the exit codes. Never commit a run made with `--raw`.
 
+No FC SAN at hand? `lab/iscsi-multipath/` builds a reproducible libvirt lab (a LIO iSCSI target with two paths, a Proxmox VE node with dm-multipath, LVM and a test VM with a write load) and scripts the capture scenarios; see its README.
+
 ## Development and Testing
 
 The codebase has extensive integration tests covering daemon logic, multipath socket interactions, binary garbage, and error conditions.

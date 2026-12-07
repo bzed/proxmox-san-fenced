@@ -1,0 +1,22 @@
+# shellcheck shell=bash
+# Example of a second lab instance that coexists with the default one:
+#
+#   LAB_CONF=$PWD/lab.pvesan2.conf.example ./00-prepare.sh
+#
+# Everything that must be unique on the libvirt host differs from the
+# defaults: PREFIX (network names, IQNs, lab dir), VM names, bridges,
+# subnets and the MAC instance byte.
+PREFIX=pvesan2
+VM_PREFIX=ps2-
+BR_MGMT=virbr-p2mgmt
+BR_A=virbr-p2ana
+BR_B=virbr-p2anb
+SUBNET_MGMT=192.168.151
+SUBNET_A=10.151.1
+SUBNET_B=10.151.2
+MAC_INSTANCE=16
+# Share the downloaded image with the default instance.
+IMAGE_CACHE_DIR=/var/tmp/pvesan-lab
+
+# shellcheck source=lab.conf
+source "$(dirname -- "${BASH_SOURCE[0]}")/lab.conf"

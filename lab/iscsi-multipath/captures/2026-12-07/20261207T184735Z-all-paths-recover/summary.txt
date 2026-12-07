@@ -1,0 +1,37 @@
+scenario: all-paths-recover
++21.504s probe vgs_json blocked
++21.504s probe vgs_pvestatd blocked
++35.504s mpatha dead: true
++35.504s mpatha paths: 2 -> 1
++35.504s mpatha path sda: dm_st=failed chk_st=faulty
++35.504s mpatha path sdb: dm_st=failed chk_st=ready
++36.504s mpatha queueing: 12 chk -> 60 sec
++36.504s mpatha paths: 1 -> 0
++36.504s mpatha path sdb: dm_st=failed chk_st=faulty
++37.504s mpatha queueing: 60 sec -> 59 sec
++38.504s mpatha queueing: 59 sec -> 58 sec
++39.504s mpatha queueing: 58 sec -> 57 sec
++40.503s mpatha queueing: 57 sec -> 56 sec
++41.504s mpatha queueing: 56 sec -> 55 sec
++42.504s mpatha queueing: 55 sec -> 54 sec
++43.504s mpatha queueing: 54 sec -> 53 sec
++44.504s mpatha queueing: 53 sec -> 52 sec
++45.504s mpatha queueing: 52 sec -> 51 sec
++46.504s mpatha queueing: 51 sec -> 50 sec
++47.504s mpatha queueing: 50 sec -> 49 sec
++48.504s mpatha queueing: 49 sec -> 48 sec
++49.504s mpatha queueing: 48 sec -> 47 sec
++50.505s mpatha queueing: 47 sec -> 46 sec
++51.504s mpatha queueing: 46 sec -> 45 sec
++52.504s mpatha queueing: 45 sec -> 44 sec
++53.504s mpatha queueing: 44 sec -> 43 sec
++54.504s mpatha queueing: 43 sec -> 12 chk
++54.504s mpatha dead: false
++54.504s mpatha paths: 0 -> 1
++54.504s mpatha path sdb: dm_st=active chk_st=ready
++56.506s probe vgs_json recovered
++56.507s probe vgs_pvestatd recovered
++71.504s qemu 49687: S -> R
++72.504s qemu 49687: R -> S
++85.504s mpatha paths: 1 -> 2
++85.504s mpatha path sda: dm_st=active chk_st=ready

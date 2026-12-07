@@ -1,0 +1,13 @@
+2026-12-07T19:04:36.295Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T19:04:36.310Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T19:04:36.323Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T19:04:36.337Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T19:04:36.428Z multipath.conf variant qwd installed, multipathd reconfigured
+2026-12-07T19:04:37.071Z ready: 2 paths active, VM 100 running as PID 62808
+2026-12-07T19:04:37.345Z capture started: scenario config-queue-without-daemon pid 67413 args: 
+2026-12-07T19:04:52.896Z SIGINT sent to capture
+2026-12-07T19:04:55.249Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T19:04:55.261Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T19:04:55.273Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T19:04:55.284Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T19:04:55.562Z fetched to /var/tmp/pvesan-lab/captures/20261207T190437Z-config-queue-without-daemon

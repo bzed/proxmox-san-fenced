@@ -1,0 +1,61 @@
+{"t_ms":35422,"event":"map-queueing","map":"mpatha","from":"12 chk","to":"61 sec"}
+{"t_ms":35422,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":35422,"event":"map-path-count","map":"mpatha","from":2,"to":0}
+{"t_ms":35422,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":35422,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":36422,"event":"map-queueing","map":"mpatha","from":"61 sec","to":"60 sec"}
+{"t_ms":37422,"event":"map-queueing","map":"mpatha","from":"60 sec","to":"59 sec"}
+{"t_ms":38422,"event":"map-queueing","map":"mpatha","from":"59 sec","to":"58 sec"}
+{"t_ms":39423,"event":"map-queueing","map":"mpatha","from":"58 sec","to":"57 sec"}
+{"t_ms":40422,"event":"map-queueing","map":"mpatha","from":"57 sec","to":"56 sec"}
+{"t_ms":41423,"event":"map-queueing","map":"mpatha","from":"56 sec","to":"55 sec"}
+{"t_ms":42423,"event":"map-queueing","map":"mpatha","from":"55 sec","to":"54 sec"}
+{"t_ms":43423,"event":"map-queueing","map":"mpatha","from":"54 sec","to":"53 sec"}
+{"t_ms":44422,"event":"map-queueing","map":"mpatha","from":"53 sec","to":"52 sec"}
+{"t_ms":45422,"event":"map-queueing","map":"mpatha","from":"52 sec","to":"51 sec"}
+{"t_ms":46422,"event":"map-queueing","map":"mpatha","from":"51 sec","to":"50 sec"}
+{"t_ms":47422,"event":"map-queueing","map":"mpatha","from":"50 sec","to":"49 sec"}
+{"t_ms":48422,"event":"map-queueing","map":"mpatha","from":"49 sec","to":"48 sec"}
+{"t_ms":49422,"event":"map-queueing","map":"mpatha","from":"48 sec","to":"47 sec"}
+{"t_ms":50422,"event":"map-queueing","map":"mpatha","from":"47 sec","to":"46 sec"}
+{"t_ms":51423,"event":"map-queueing","map":"mpatha","from":"46 sec","to":"45 sec"}
+{"t_ms":21421,"event":"probe-blocked","source":"vgs_pvestatd"}
+{"t_ms":21421,"event":"probe-blocked","source":"vgs_json"}
+{"t_ms":52421,"event":"map-queueing","map":"mpatha","from":"45 sec","to":"44 sec"}
+{"t_ms":53422,"event":"map-queueing","map":"mpatha","from":"44 sec","to":"43 sec"}
+{"t_ms":54423,"event":"map-queueing","map":"mpatha","from":"43 sec","to":"42 sec"}
+{"t_ms":55422,"event":"map-queueing","map":"mpatha","from":"42 sec","to":"41 sec"}
+{"t_ms":56422,"event":"map-queueing","map":"mpatha","from":"41 sec","to":"40 sec"}
+{"t_ms":57422,"event":"map-queueing","map":"mpatha","from":"40 sec","to":"39 sec"}
+{"t_ms":58422,"event":"map-queueing","map":"mpatha","from":"39 sec","to":"38 sec"}
+{"t_ms":59423,"event":"map-queueing","map":"mpatha","from":"38 sec","to":"37 sec"}
+{"t_ms":60422,"event":"map-queueing","map":"mpatha","from":"37 sec","to":"36 sec"}
+{"t_ms":61423,"event":"map-queueing","map":"mpatha","from":"36 sec","to":"35 sec"}
+{"t_ms":62423,"event":"map-queueing","map":"mpatha","from":"35 sec","to":"34 sec"}
+{"t_ms":63423,"event":"map-queueing","map":"mpatha","from":"34 sec","to":"33 sec"}
+{"t_ms":64422,"event":"map-queueing","map":"mpatha","from":"33 sec","to":"32 sec"}
+{"t_ms":65422,"event":"map-queueing","map":"mpatha","from":"32 sec","to":"31 sec"}
+{"t_ms":66423,"event":"map-queueing","map":"mpatha","from":"31 sec","to":"30 sec"}
+{"t_ms":67425,"event":"map-queueing","map":"mpatha","from":"30 sec","to":"29 sec"}
+{"t_ms":68423,"event":"map-queueing","map":"mpatha","from":"29 sec","to":"28 sec"}
+{"t_ms":69422,"event":"map-queueing","map":"mpatha","from":"28 sec","to":"27 sec"}
+{"t_ms":70450,"event":"map-queueing","map":"mpatha","from":"27 sec","to":"26 sec"}
+{"t_ms":71471,"event":"map-queueing","map":"mpatha","from":"26 sec","to":"25 sec"}
+{"t_ms":72424,"event":"map-queueing","map":"mpatha","from":"25 sec","to":"24 sec"}
+{"t_ms":73423,"event":"map-queueing","map":"mpatha","from":"24 sec","to":"23 sec"}
+{"t_ms":74423,"event":"map-queueing","map":"mpatha","from":"23 sec","to":"22 sec"}
+{"t_ms":75428,"event":"map-queueing","map":"mpatha","from":"22 sec","to":"21 sec"}
+{"t_ms":76431,"event":"map-queueing","map":"mpatha","from":"21 sec","to":"20 sec"}
+{"t_ms":77424,"event":"map-queueing","map":"mpatha","from":"20 sec","to":"19 sec"}
+{"t_ms":78422,"event":"map-queueing","map":"mpatha","from":"19 sec","to":"18 sec"}
+{"t_ms":79423,"event":"map-queueing","map":"mpatha","from":"18 sec","to":"17 sec"}
+{"t_ms":80422,"event":"map-queueing","map":"mpatha","from":"17 sec","to":"16 sec"}
+{"t_ms":81425,"event":"map-queueing","map":"mpatha","from":"16 sec","to":"12 chk"}
+{"t_ms":81425,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":81425,"event":"map-path-count","map":"mpatha","from":0,"to":2}
+{"t_ms":81425,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}
+{"t_ms":81425,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}
+{"t_ms":81434,"event":"probe-recovered","source":"vgs_json"}
+{"t_ms":81434,"event":"probe-recovered","source":"vgs_pvestatd"}
+{"t_ms":88423,"event":"qemu-state","pid":57550,"from":"S","to":"R"}
+{"t_ms":89423,"event":"qemu-state","pid":57550,"from":"R","to":"S"}

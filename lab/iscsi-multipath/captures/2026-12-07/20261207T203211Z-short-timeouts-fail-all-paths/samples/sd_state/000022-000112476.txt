@@ -1,0 +1,2 @@
+/sys/block/sda/device/state running
+/sys/block/sdc/device/state running

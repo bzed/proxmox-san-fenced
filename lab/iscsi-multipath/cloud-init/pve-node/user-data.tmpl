@@ -1,0 +1,20 @@
+#cloud-config
+hostname: ${PVE_VM}
+fqdn: ${PVE_VM}.${DOMAIN_PVE}
+manage_etc_hosts: false
+disable_root: false
+ssh_pwauth: true
+chpasswd:
+  expire: false
+  users:
+    - {name: root, password: ${PVE_ROOT_PASSWORD}, type: text}
+ssh_authorized_keys:
+  - ${SSH_PUBKEY}
+write_files:
+  - path: /etc/hosts
+    permissions: '0644'
+    content: |
+      127.0.0.1 localhost
+      ${PVE_IP_MGMT} ${PVE_VM}.${DOMAIN_PVE} ${PVE_VM}
+bootcmd:
+  - [ sh, -c, "printf '127.0.0.1 localhost\n${PVE_IP_MGMT} ${PVE_VM}.${DOMAIN_PVE} ${PVE_VM}\n' > /etc/hosts" ]

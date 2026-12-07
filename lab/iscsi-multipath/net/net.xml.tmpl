@@ -1,0 +1,12 @@
+<network>
+  <name>${NET_NAME}</name>
+${NET_FORWARD}
+  <bridge name='${NET_BRIDGE}' stp='on' delay='0'/>
+  <ip address='${NET_SUBNET}.1' netmask='255.255.255.0'>
+    <dhcp>
+      <range start='${NET_SUBNET}.100' end='${NET_SUBNET}.200'/>
+      <host mac='${NET_MAC_TARGET}' name='${TARGET_VM}' ip='${NET_SUBNET}.${HOST_TARGET}'/>
+      <host mac='${NET_MAC_PVE}' name='${PVE_VM}' ip='${NET_SUBNET}.${HOST_PVE}'/>
+    </dhcp>
+  </ip>
+</network>

@@ -1,0 +1,5 @@
+scenario: short-timeouts-single-path
++26.565s mpatha paths: 2 -> 1
++26.565s mpatha path sdb: dm_st=failed chk_st=faulty
++64.572s mpatha paths: 1 -> 2
++64.572s mpatha path sdb: dm_st=active chk_st=ready
