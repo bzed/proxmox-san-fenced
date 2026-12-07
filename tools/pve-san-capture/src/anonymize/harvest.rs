@@ -80,9 +80,11 @@ pub(crate) fn harvest_vm_config(anon: &mut Anonymizer, json: &[u8]) {
     let Some(config) = doc.as_object() else {
         return;
     };
-    learn_str(anon, ValueKind::VmName, &config["name"]);
-    learn_tags(anon, &config["tags"]);
-    learn_str(anon, ValueKind::Uuid, &config["vmgenid"]);
+    // Index the `Value`, not the `Map`: a missing key (a VM without tags) is
+    // `Null` there instead of a panic.
+    learn_str(anon, ValueKind::VmName, &doc["name"]);
+    learn_tags(anon, &doc["tags"]);
+    learn_str(anon, ValueKind::Uuid, &doc["vmgenid"]);
     for (key, value) in config {
         let Some(value) = value.as_str() else {
             continue;
@@ -201,6 +203,17 @@ mod tests {
             assert!(!out.contains(original), "{original} leaked in {out}");
         }
         serde_json::from_str::<serde_json::Value>(&out).expect("still JSON");
+    }
+
+    #[test]
+    fn harvests_vm_config_without_optional_keys() {
+        let json = br#"{"name":"web","net0":"virtio=BC:24:11:00:00:01,bridge=vmbr0"}"#;
+        let mut anon = Anonymizer::new();
+        harvest_vm_config(&mut anon, json);
+        assert_eq!(
+            anonymized(&mut anon, json),
+            r#"{"name":"test-vm-001","net0":"virtio=02:00:00:00:00:01,bridge=vmbr0"}"#
+        );
     }
 
     #[test]

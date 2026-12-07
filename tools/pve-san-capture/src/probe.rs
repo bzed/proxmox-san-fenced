@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -81,10 +82,14 @@ impl Blocked {
 }
 
 /// Runs probes and remembers which sources are currently blocked.
+///
+/// Clones share the table of blocked sources, so a source abandoned by one
+/// runner (the baseline) is not started again by another (a slow task).
+#[derive(Clone)]
 pub(crate) struct ProbeRunner {
     timeout: Duration,
     run_start: Instant,
-    blocked: HashMap<String, Blocked>,
+    blocked: Arc<Mutex<HashMap<String, Blocked>>>,
 }
 
 impl ProbeRunner {
@@ -92,8 +97,15 @@ impl ProbeRunner {
         Self {
             timeout,
             run_start,
-            blocked: HashMap::new(),
+            blocked: Arc::default(),
         }
+    }
+
+    fn blocked(&self) -> MutexGuard<'_, HashMap<String, Blocked>> {
+        // A panic while holding the lock cannot leave the map inconsistent.
+        self.blocked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn elapsed_ms(&self) -> u64 {
@@ -108,20 +120,26 @@ impl ProbeRunner {
         spec: ProbeSpec,
     ) -> (ProbeRecord, ProbeOutcome) {
         let start_ms = self.elapsed_ms();
-        if let Some(blocked) = self.blocked.get_mut(source) {
-            if !blocked.is_finished() {
-                let since_ms = blocked.since_ms;
-                let record = ProbeRecord {
-                    source: source.to_string(),
-                    seq,
-                    start_ms,
-                    duration_ms: 0,
-                    status: ProbeStatus::StillBlocked,
-                    exit_code: None,
-                };
-                return (record, ProbeOutcome::StillBlocked { since_ms });
+        let still_blocked = {
+            let mut table = self.blocked();
+            let since_ms = table
+                .get_mut(source)
+                .map(|blocked| (!blocked.is_finished()).then_some(blocked.since_ms));
+            if since_ms == Some(None) {
+                table.remove(source);
             }
-            self.blocked.remove(source);
+            since_ms.flatten()
+        };
+        if let Some(since_ms) = still_blocked {
+            let record = ProbeRecord {
+                source: source.to_string(),
+                seq,
+                start_ms,
+                duration_ms: 0,
+                status: ProbeStatus::StillBlocked,
+                exit_code: None,
+            };
+            return (record, ProbeOutcome::StillBlocked { since_ms });
         }
 
         let started = Instant::now();
@@ -199,7 +217,7 @@ impl ProbeRunner {
             }),
             Ok(Err(e)) => ProbeOutcome::SpawnFailed(format!("{program}: {e}")),
             Err(_) => {
-                self.blocked.insert(
+                self.blocked().insert(
                     source.to_string(),
                     Blocked {
                         since_ms: start_ms,
@@ -233,7 +251,7 @@ impl ProbeRunner {
             Ok(Ok(files)) => ProbeOutcome::Completed(ProbeOutput::Files(files)),
             Ok(Err(_)) => ProbeOutcome::SpawnFailed("file reader thread died".to_string()),
             Err(_) => {
-                self.blocked.insert(
+                self.blocked().insert(
                     source.to_string(),
                     Blocked {
                         since_ms: start_ms,

@@ -309,12 +309,52 @@ fn hanging_vgs_is_recorded_not_piled_up() {
 }
 
 #[test]
+fn slow_probe_hanging_later_does_not_stall_fast_sampling() {
+    let mut ctx = Ctx::new("latehang");
+    ctx.start_mockd(&["all_active_running.json"]);
+    // The baseline runs `vgs` twice (pvestatd options and JSON); later calls
+    // hang, like `vgs` once a map queues I/O.
+    let calls = ctx.temp.join("vgs.calls");
+    let vgs = ctx.script(
+        "vgs-late-hang",
+        &format!(
+            "echo $$ >> {calls}\n[ $(wc -l < {calls}) -le 2 ] && exit 0\nexec sleep 20",
+            calls = calls.display()
+        ),
+    );
+    let mut cmd = ctx.capture(&["--vgs-command", vgs.to_str().unwrap()]);
+    let status = run_and_interrupt(&mut cmd, Duration::from_secs(8));
+    assert_eq!(status.code(), Some(0));
+
+    let probes = fs::read_to_string(ctx.run_dir().join("probes.jsonl")).unwrap();
+    let records: Vec<serde_json::Value> = probes.lines().map(json_line).collect();
+    assert!(records
+        .iter()
+        .any(|r| r["source"] == "vgs_pvestatd" && r["status"] == "timeout"));
+    // The first and last entries are the baseline and final snapshots, which
+    // run their sources one after the other.
+    let fast_starts: Vec<u64> = records
+        .iter()
+        .filter(|r| r["source"] == "show_maps_json")
+        .map(|r| r["start_ms"].as_u64().unwrap())
+        .collect();
+    let loop_starts = &fast_starts[1..fast_starts.len() - 1];
+    let max_gap = loop_starts.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+    assert!(max_gap < 1500, "fast sampling stalled for {max_gap} ms");
+    // Baseline twice, then one hanging call per vgs source: no pile-up.
+    assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), 4);
+}
+
+#[test]
 fn kill_pid_end_to_end() {
     let mut ctx = Ctx::new("kill");
     ctx.start_mockd(&["mpatha_active_mpathb_failed.json"]);
     let mut victim = Command::new("sleep").arg("600").spawn().unwrap();
     fs::write(ctx.temp.join("pids/999.pid"), format!("{}\n", victim.id())).unwrap();
     let pid = victim.id().to_string();
+    // Reap the victim as soon as it dies, like init reaps a daemon, so its PID
+    // disappears instead of lingering as a zombie.
+    let reaper = std::thread::spawn(move || victim.wait().unwrap());
     let mut cmd = ctx.capture(&[
         "--kill-pid",
         &pid,
@@ -328,7 +368,7 @@ fn kill_pid_end_to_end() {
 
     let run = ctx.run_dir();
     assert_eq!(json(&run.join("kill.json"))["outcome"], "killed");
-    assert_eq!(victim.wait().unwrap().signal(), Some(9));
+    assert_eq!(reaper.join().unwrap().signal(), Some(9));
 }
 
 #[test]

@@ -347,12 +347,30 @@ impl Anonymizer {
             return Vec::new();
         }
         // A real value that equals a placeholder issued earlier cannot be told
-        // apart from that placeholder, so it is not reported.
+        // apart from that placeholder, so it is not reported. Neither is a real
+        // value found inside an issued placeholder (`test-vm` in `test-vm-001`):
+        // `-` is a token border, so the match alone looks like a leak.
         self.dictionary_matches(data)
             .into_iter()
-            .filter(|(_, _, real)| !self.placeholders.contains(real))
+            .filter(|(start, end, real)| {
+                !self.placeholders.contains(real) && !self.inside_placeholder(data, *start, *end)
+            })
             .map(|(start, _, _)| start)
             .collect()
+    }
+
+    /// Whether `data[start..end]` lies within a bordered occurrence of an issued placeholder.
+    fn inside_placeholder(&self, data: &[u8], start: usize, end: usize) -> bool {
+        let len = end - start;
+        self.placeholders.iter().any(|placeholder| {
+            let placeholder = placeholder.as_bytes();
+            placeholder.len() > len
+                && (0..=(placeholder.len() - len).min(start)).any(|offset| {
+                    let from = start - offset;
+                    data[from..].starts_with(placeholder)
+                        && is_bordered(data, from, from + placeholder.len())
+                })
+        })
     }
 }
 
@@ -439,6 +457,16 @@ mod tests {
         // The real name of another VM happens to equal the placeholder issued above.
         anon.learn(ValueKind::VmName, "test-vm-001");
         assert_eq!(anon.leaks(b"test-vm-001 alpha"), vec![12]);
+    }
+
+    #[test]
+    fn real_value_inside_a_placeholder_is_not_a_leak() {
+        let mut anon = Anonymizer::new();
+        anon.learn(ValueKind::VmName, "test-vm");
+        anon.learn(ValueKind::VgName, "vg-san");
+        assert_eq!(text(&mut anon, "test-vm vg-san"), "test-vm-001 vg-san-01");
+        assert_eq!(anon.leaks(b"test-vm-001 vg-san-01:1"), Vec::<usize>::new());
+        assert_eq!(anon.leaks(b"test-vm-001 test-vm x-vg-san"), vec![12, 22]);
     }
 
     #[test]

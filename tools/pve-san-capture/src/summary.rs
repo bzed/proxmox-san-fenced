@@ -54,13 +54,19 @@ fn at(t_ms: Option<u64>) -> String {
 }
 
 /// One line per event: `+{secs}.{ms:03}s {description}`, then the kill section.
+///
+/// Events are listed by time. `events` is in recording order, which differs:
+/// a probe-blocked event carries the probe's start time but is recorded only
+/// when the probe times out.
 pub(crate) fn render_summary(
     scenario: &str,
     events: &[TimedEvent],
     kill: Option<&KillReport>,
 ) -> String {
     let mut out = format!("scenario: {scenario}\n");
-    for timed in events {
+    let mut by_time: Vec<&TimedEvent> = events.iter().collect();
+    by_time.sort_by_key(|timed| timed.t_ms);
+    for timed in by_time {
         let t = at(Some(timed.t_ms));
         out.push_str(&format!("{t} {}\n", describe(&timed.event)));
     }
@@ -69,15 +75,17 @@ pub(crate) fn render_summary(
             KillOutcome::NotTriggered { reason } => format!("not-triggered: {reason}"),
             KillOutcome::Refused { reason } => format!("refused: {reason}"),
             KillOutcome::SentStillAlive => "sent-still-alive".to_string(),
+            KillOutcome::SentZombie => "sent-zombie".to_string(),
             KillOutcome::Killed => "killed".to_string(),
         };
         out.push_str(&format!(
-            "kill: pid {} map {} ({})\n  triggered: {}\n  sent: {}\n  gone: {}\n  outcome: {outcome}\n",
+            "kill: pid {} map {} ({})\n  triggered: {}\n  sent: {}\n  zombie: {}\n  gone: {}\n  outcome: {outcome}\n",
             report.pid,
             report.map,
             report.when,
             at(report.triggered_ms),
             at(report.sent_ms),
+            at(report.zombie_ms),
             at(report.gone_ms),
         ));
     }
@@ -107,10 +115,18 @@ mod tests {
                     to: None,
                 },
             },
+            // Recorded last, at the timeout, but started first.
+            TimedEvent {
+                t_ms: 2_000,
+                event: Event::ProbeBlocked {
+                    source: "vgs_pvestatd".to_string(),
+                },
+            },
         ];
         assert_eq!(
             render_summary("all-fc", &events, None),
             "scenario: all-fc\n\
+             +2.000s probe vgs_pvestatd blocked\n\
              +12.345s mpatha queueing: 15 chk -> 67 sec\n\
              +13.000s qemu 10: D -> gone\n"
         );
@@ -124,13 +140,14 @@ mod tests {
             when: "queueing-off".to_string(),
             triggered_ms: Some(1000),
             sent_ms: Some(1000),
+            zombie_ms: Some(1500),
             gone_ms: None,
-            outcome: KillOutcome::SentStillAlive,
+            outcome: KillOutcome::SentZombie,
         };
         assert_eq!(
             render_summary("s", &[], Some(&report)),
             "scenario: s\n\
-             kill: pid 5 map mpatha (queueing-off)\n  triggered: +1.000s\n  sent: +1.000s\n  gone: -\n  outcome: sent-still-alive\n"
+             kill: pid 5 map mpatha (queueing-off)\n  triggered: +1.000s\n  sent: +1.000s\n  zombie: +1.500s\n  gone: -\n  outcome: sent-zombie\n"
         );
     }
 }

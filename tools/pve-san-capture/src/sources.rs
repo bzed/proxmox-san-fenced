@@ -21,6 +21,7 @@ pub(crate) enum Layout {
 }
 
 /// One thing to record.
+#[derive(Clone)]
 pub(crate) struct Source {
     pub(crate) name: String,
     pub(crate) ext: &'static str,

@@ -25,9 +25,16 @@ pub(crate) struct KillConfig {
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum KillOutcome {
-    NotTriggered { reason: String },
-    Refused { reason: String },
+    NotTriggered {
+        reason: String,
+    },
+    Refused {
+        reason: String,
+    },
     SentStillAlive,
+    /// The thread group leader exited, but the PID was still there at the end
+    /// of the run: other threads are stuck, e.g. in uninterruptible I/O.
+    SentZombie,
     Killed,
 }
 
@@ -39,6 +46,9 @@ pub(crate) struct KillReport {
     pub(crate) when: String,
     pub(crate) triggered_ms: Option<u64>,
     pub(crate) sent_ms: Option<u64>,
+    /// First sample with the process in state `Z` (or already gone).
+    pub(crate) zombie_ms: Option<u64>,
+    /// First sample without the PID (or with a different start time).
     pub(crate) gone_ms: Option<u64>,
     pub(crate) outcome: KillOutcome,
 }
@@ -58,6 +68,7 @@ pub(crate) struct KillController {
     triggered_ms: Option<u64>,
     requested: bool,
     sent_ms: Option<u64>,
+    zombie_ms: Option<u64>,
     gone_ms: Option<u64>,
     refused: Option<String>,
 }
@@ -93,6 +104,7 @@ impl KillController {
             triggered_ms: None,
             requested: false,
             sent_ms: None,
+            zombie_ms: None,
             gone_ms: None,
             refused: None,
         })
@@ -165,15 +177,21 @@ impl KillController {
         }
     }
 
-    /// After the signal: note when the process is gone (or a zombie).
+    /// After the signal: note when the process became a zombie and when its
+    /// PID disappeared. A killed QEMU can stay a zombie for as long as one of
+    /// its threads waits for queued I/O, so the two are recorded separately.
     pub(crate) fn observe_pid(&mut self, t_ms: u64, proc_root: &Path) {
         if self.sent_ms.is_none() || self.gone_ms.is_some() {
             return;
         }
-        let gone = match read_stat(proc_root, self.cfg.pid) {
-            Ok((state, start_time)) => state == 'Z' || start_time != self.start_time,
-            Err(_) => true,
+        let (zombie, gone) = match read_stat(proc_root, self.cfg.pid) {
+            Ok((_, start_time)) if start_time != self.start_time => (true, true),
+            Ok((state, _)) => (state == 'Z', false),
+            Err(_) => (true, true),
         };
+        if zombie {
+            self.zombie_ms.get_or_insert(t_ms);
+        }
         if gone {
             self.gone_ms = Some(t_ms);
         }
@@ -183,10 +201,10 @@ impl KillController {
         let outcome = if let Some(reason) = self.refused {
             KillOutcome::Refused { reason }
         } else if self.sent_ms.is_some() {
-            if self.gone_ms.is_some() {
-                KillOutcome::Killed
-            } else {
-                KillOutcome::SentStillAlive
+            match (self.zombie_ms, self.gone_ms) {
+                (_, Some(_)) => KillOutcome::Killed,
+                (Some(_), None) => KillOutcome::SentZombie,
+                (None, None) => KillOutcome::SentStillAlive,
             }
         } else if self.vanished {
             KillOutcome::NotTriggered {
@@ -216,6 +234,7 @@ impl KillController {
             .to_string(),
             triggered_ms: self.triggered_ms,
             sent_ms: self.sent_ms,
+            zombie_ms: self.zombie_ms,
             gone_ms: self.gone_ms,
             outcome,
         }
@@ -276,13 +295,22 @@ mod tests {
             KillAction::SendNow
         );
         ctl.send(1000, proc_root);
+        let mut status = None;
         for step in 0..40 {
             ctl.observe_pid(1000 + step * 50, proc_root);
+            // Reap the zombie, so the PID disappears like a daemon's would.
+            if ctl.zombie_ms.is_some() && status.is_none() {
+                status = Some(child.wait().unwrap());
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
         let report = ctl.finish();
+        // Reaps the child if the loop above did not.
+        let status = status.unwrap_or(child.wait().unwrap());
 
+        let zombie_ms = report.zombie_ms.expect("process became a zombie");
         let gone_ms = report.gone_ms.expect("process disappeared");
+        assert!(zombie_ms < gone_ms);
         assert_eq!(
             report,
             KillReport {
@@ -291,10 +319,37 @@ mod tests {
                 when: "queueing-off".to_string(),
                 triggered_ms: Some(1000),
                 sent_ms: Some(1000),
+                zombie_ms: Some(zombie_ms),
                 gone_ms: Some(gone_ms),
                 outcome: KillOutcome::Killed,
             }
         );
+        assert_eq!(status.signal(), Some(9));
+    }
+
+    #[test]
+    fn lingering_zombie_is_not_gone() {
+        let mut child = victim();
+        let pid = i32::try_from(child.id()).unwrap();
+        let proc_root = Path::new("/proc");
+        let mut ctl =
+            KillController::new(config(pid, "mpatha", KillWhen::QueueingOff, 0), proc_root)
+                .unwrap();
+        ctl.observe_maps(0, &fixture("paths_disappear_failing"));
+        ctl.observe_maps(1000, &fixture("paths_disappear_failed"));
+        ctl.send(1000, proc_root);
+        // Nobody reaps the child: it stays a zombie, like a QEMU whose I/O
+        // threads are still blocked.
+        for step in 0..20 {
+            ctl.observe_pid(1000 + step * 50, proc_root);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let report = ctl.finish();
+        assert_eq!(
+            (report.gone_ms, report.outcome),
+            (None, KillOutcome::SentZombie)
+        );
+        assert!(report.zombie_ms.is_some());
         assert_eq!(child.wait().unwrap().signal(), Some(9));
     }
 

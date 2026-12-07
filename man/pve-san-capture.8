@@ -103,7 +103,9 @@ samples/<source>/<seq>\-<ms since start>.<ext>
                  raw output of every sample
 probes.jsonl     one line per probe: duration and completed|timeout|still\-blocked|spawn\-failed
 events.jsonl     derived state changes
-kill.json        trigger, send and disappearance times (if a kill was configured)
+kill.json        trigger, send, zombie and disappearance times (if a kill was configured);
+                 outcome killed, sent\-zombie (PID still there at the end, e.g. threads
+                 stuck in queued I/O), sent\-still\-alive, refused or not\-triggered
 summary.txt      human-readable timeline built from events.jsonl
 .fi
 .PP

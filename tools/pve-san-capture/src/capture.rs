@@ -4,6 +4,7 @@
 //! harvested for identifying values before anything of it is written.
 
 mod finish;
+mod slow;
 
 use std::collections::HashMap;
 use std::io;
@@ -110,13 +111,19 @@ impl Recorder<'_> {
                 .runner
                 .run(&source.name, *seq, source.spec.clone())
                 .await;
-            self.run
-                .append_jsonl(&mut self.anon, "probes.jsonl", &record)?;
-            let probe_events = self.deriver.on_probe(&record);
-            self.push_events(probe_events)?;
+            self.record_probe(&record)?;
             results.push((source, record, outcome));
         }
         Ok(results)
+    }
+
+    /// Append one line to `probes.jsonl` and derive the probe events.
+    fn record_probe(&mut self, record: &ProbeRecord) -> io::Result<()> {
+        self.seqs.insert(record.source.clone(), record.seq);
+        self.run
+            .append_jsonl(&mut self.anon, "probes.jsonl", record)?;
+        let probe_events = self.deriver.on_probe(record);
+        self.push_events(probe_events)
     }
 
     fn harvest(&mut self, source: &Source, outcome: &ProbeOutcome) {
@@ -319,28 +326,37 @@ async fn capture(rec: &mut Recorder<'_>, started_at: SystemTime) -> io::Result<R
 
     let mut ticker = tokio::time::interval(Duration::from_secs(cli.interval));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let slow_every = (cli.slow_interval / cli.interval).max(1);
+    let slow = slow_sources(cli)
+        .into_iter()
+        .map(|source| {
+            let seq = rec.seqs.get(&source.name).map_or(0, |seq| seq + 1);
+            (source, seq)
+        })
+        .collect();
+    let (slow_tasks, mut slow_results) =
+        slow::spawn(slow, Duration::from_secs(cli.slow_interval), &rec.runner);
     let mut stop = rec.stop.clone();
-    let mut tick = 0u64;
     let stop_reason = loop {
         if *stop.borrow() {
             break "signal";
         }
         tokio::select! {
-            _ = ticker.tick() => {}
+            _ = ticker.tick() => {
+                let results = rec.execute(fast_sources(cli, &pids)).await?;
+                rec.record_samples(&results)?;
+            }
+            Some(executed) = slow_results.recv() => {
+                rec.record_probe(&executed.1)?;
+                rec.record_samples(std::slice::from_ref(&executed))?;
+            }
             _ = stop.changed() => break "signal",
         }
-        let mut sources = fast_sources(cli, &pids);
-        if tick.is_multiple_of(slow_every) {
-            sources.extend(slow_sources(cli));
-        }
-        tick += 1;
-        let results = rec.execute(sources).await?;
-        rec.record_samples(&results)?;
         if cli.stop_when_settled && rec.settled_long_enough(rec.t_ms()) {
             break "settled";
         }
     };
+    // Dropping the set aborts the slow tasks; their abandoned children stay abandoned.
+    drop(slow_tasks);
 
     rec.stoppable = false;
     rec.snapshot("final", baseline_sources(cli, &vmids)).await?;
