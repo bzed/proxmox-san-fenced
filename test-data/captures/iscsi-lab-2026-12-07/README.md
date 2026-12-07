@@ -3,7 +3,7 @@
 Recorded with `pve-san-capture` (workspace at `f690c4a` plus the fixes made
 during this session: per-source slow sampling, zombie vs. gone in
 `kill.json`, time-sorted summary, anonymizer fixes) on the lab described in
-`../../README.md`, using `run-scenario.sh`. All fifteen runs used the same binary.
+`lab/iscsi-multipath/README.md`, using `run-scenario.sh`. All fifteen runs used the same binary.
 Every run passed the leak check. Fast sampling (`show maps json`, QEMU
 `/proc/<pid>/stat`) never stalled by more than 1.01 s.
 
@@ -11,14 +11,16 @@ Versions: Proxmox VE 9.3.1, kernel 7.0.14-32-pve, multipath-tools 0.11.1-2,
 lvm2 2.03.31-2+pmx1, qemu-server 9.2.24. Target: Debian 13 LIO (kernel 6.12).
 iSCSI: `replacement_timeout 5`, `noop_out_interval 5`, `noop_out_timeout 5`.
 multipath: `polling_interval 5`, the `no_path_retry` variant per run in a
-`devices` entry for `LIO-ORG` (see `../../mpconf/`). No run sets device
+`devices` entry for `LIO-ORG` (see `lab/iscsi-multipath/mpconf/`). No run sets device
 timeouts in `multipath.conf`. The built-in default `fast_io_fail_tmo 5` is
 active, and multipathd applies it to iSCSI as the session `recovery_tmo`;
 it ignores `dev_loss_tmo` on iSCSI. LVM only sees `/dev/mapper/mpatha`:
 `global_filter` rejects `/dev/sd.*`, and the only PV is the multipath map.
 
-This is **lab data, not FC data**. Do not copy it into `test-data/` as if it
-came from the production SAN; see "Differences from FC" below.
+This is iSCSI lab data, not FC data. The maintainer added it to
+`test-data/`: iSCSI multipath shows the same failure behaviour as FC.
+Where it differs, mainly because path devices are never removed, see
+"Differences from FC" below.
 
 ## Files added next to the `pve-san-capture` output
 
@@ -112,6 +114,13 @@ timings depend on where in the NOP-Out cycle the cut happens.
      returns. That is beyond the 30 s probe timeout in `all-paths-*` and
      `queue-kill-dead`. This is dm queueing on `mpatha` itself, so device
      timeouts don't shorten it; only `no_path_retry` does.
+   - **On the production SAN the hang ends.** It runs with a low
+     `dev_loss_tmo` and a low `no_path_retry`, so on a default Proxmox VE
+     installation `vgs` returns at some point. Queueing ends after
+     `no_path_retry × polling_interval`, the queued I/O fails, and the FC
+     path devices are removed after `dev_loss_tmo`. In the lab the iSCSI
+     devices are never removed, so only the end of queueing (or a returning
+     path) releases `vgs` here.
    - pvestatd logs "LVM status unavailable" in `final/journal/pvestatd.log`.
    - The `vgs_*` lines in `probes.jsonl` and the `probe … blocked` /
      `recovered` events bound the hang: a probe is abandoned after
@@ -128,5 +137,7 @@ timings depend on where in the NOP-Out cycle the cut happens.
   samples are empty. The iSCSI equivalents are in `iscsi-sessions.log`.
 - Path failure is detected by iSCSI NOP-Out timeouts (about 15 s after the
   cut), not by an RSCN or a link-down event.
-- Devices stay present (`transport-offline`), so maps never vanish.
+- Devices stay present (`transport-offline`), so maps never vanish. On the
+  production FC SAN a low `dev_loss_tmo` removes them, together with a low
+  `no_path_retry`, so `vgs` returns there at some point.
 - The hwtable entry for `LIO-ORG` differs from the HUAWEI entries.

@@ -1,3 +1,3 @@
 # Captured program output must stay byte-exact (sysfs vendor strings and
 # /proc status lines end in spaces), so it is exempt from whitespace checks.
-lab/iscsi-multipath/captures/** -whitespace
+test-data/captures/** -whitespace

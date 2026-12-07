@@ -145,9 +145,10 @@ a timeout), brings the links up again and fetches the capture directory to
 After every scenario that kills the VM (3, 5): restore the paths (the driver
 does), let the capture settle, and the next run restarts VM 100 (`qm start`).
 
-Recorded sets live in `captures/` next to this README, one directory per
-session with a `README.md` that lists the runs, their timelines and how they
-cover the "Required test data" items: `captures/2026-12-07/` is the first set.
+Recorded sets go to `test-data/captures/`, one directory per session with a
+`README.md` that lists the runs, their timelines and how they cover the
+"Required test data" items. `test-data/captures/iscsi-lab-2026-12-07/` is
+the first set.
 The files the driver adds (`operator-actions.log`, `iscsi-sessions.log`,
 `iscsiadm-session-P3.txt`, `capture-stdout.log`) are not anonymized; they only
 contain lab names and addresses.
@@ -239,15 +240,26 @@ the path never comes back without restarting the VM.
   fast_io_fail_tmo}`, required test data item 1) are empty. The iSCSI
   equivalents (`replacement_timeout`, noop timeouts, session state) are
   recorded by `iscsiadm -m session -P 3` and `iscsi-sessions.log`.
-- Timeouts: `fast_io_fail_tmo` / `dev_loss_tmo` do not apply. The iSCSI
-  `replacement_timeout 5` (and noop 5/5) decide when a session counts as
-  failed. Devices are not removed like with `dev_loss_tmo`, so the maps and
-  their path devices never vanish; only path states change.
+- Timeouts: multipathd applies `fast_io_fail_tmo` to iSCSI as the session
+  `recovery_tmo` (iscsid's `replacement_timeout` sets the same value) and
+  ignores `dev_loss_tmo` on iSCSI. Together with the NOP-Out timers this
+  decides when a path counts as failed (about 15 s with 5/5/5). The path
+  devices are never removed (they stay `transport-offline`), so the maps and
+  their paths never vanish; only path states change.
+- **`vgs` stays blocked longer than on the production SAN.** With queueing
+  active, `vgs` blocks until queueing ends or a path returns. The
+  production FC installation runs with a low `dev_loss_tmo` and a low
+  `no_path_retry`: queueing ends after `no_path_retry × polling_interval`,
+  queued I/O fails, and `dev_loss_tmo` removes the path devices. So on a
+  default Proxmox VE installation `vgs` returns at some point. The lab
+  reproduces the queueing part, but not the device removal.
 - No PVE cluster and no HA: the HA journals and cluster data are empty or absent.
 - Path devices are `sd*` behind iSCSI sessions; their order (sda/sdb) is not
   stable across boots.
-- LIO ports link state is not visible to the initiator; a cut on the target side
-  is noticed through noop timeouts, a cut on the initiator side immediately by carrier loss.
+- The link state of the LIO ports is not visible to the initiator. A cut on
+  the target side is noticed through NOP-Out timeouts. A cut on the
+  initiator side drops the carrier, but in `all-paths-initiator-side` the
+  paths were still marked failed only after 15.4 s, as with a target-side cut.
 
 ## Pitfalls found while building the lab
 
@@ -332,6 +344,19 @@ host had the Debian image cached and a warm cargo target dir:
 | `run-scenario.sh 1` | 113 s (leak check passed, stopped when settled) |
 | `set-lun-vendor.sh` | 47 s per direction (earlier validation run) |
 | `teardown.sh --yes --purge-labdir` | 3 s |
+
+## Stopping and starting
+
+Shut down the PVE node first and the target last; start them in the
+reverse order. If the target goes down first, the node's shutdown waits
+on the dead storage (`queue_if_no_path`) until queueing ends:
+
+```sh
+virsh -c qemu:///system shutdown pve-node     # wait until "shut off"
+virsh -c qemu:///system shutdown san-target
+virsh -c qemu:///system start san-target      # later: target first
+virsh -c qemu:///system start pve-node        # VM 100 starts on boot (onboot 1)
+```
 
 ## Teardown
 
