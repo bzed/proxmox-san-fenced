@@ -20,6 +20,14 @@
 //!   `Kill` action is issued, the driver's liveness results decide when the
 //!   episode is complete (all gone, `Fenced`) or expired (`kill_timeout`,
 //!   escalation), and no pinned instance is ever killed twice.
+//! - A trigger event only fires for a map whose group has a protected VM in
+//!   the last successful discovery; a dead map with no protected VM gets a
+//!   WARNING issue only. A suppressed event is recorded ([`PendingFire`])
+//!   and fires when a later discovery reveals a protected VM.
+//! - A map that vanished from a successful `Maps` reply, whose episode
+//!   already fired (WARNING issued) and whose group has no known protected
+//!   VM, leaves the state machine: its phase and pending event are dropped
+//!   and its issue cleared, so forgotten maps do not accumulate state.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -37,7 +45,7 @@ use libpve_san::Discovery;
 
 use super::kills::KillTracker;
 use super::map::MultipathMap;
-use super::trigger::{next_phase, MapPhase, TriggerEvent};
+use super::trigger::{next_phase, MapPhase, PendingFire, TriggerEvent};
 use super::types::{
     Action, CoreOptions, EscalationReason, IssueLevel, KillOutcome, Liveness, MapConfig,
     Observation,
@@ -59,6 +67,10 @@ pub struct FencingCore {
     last_discovery: Option<Discovery>,
     /// The killed-instance bookkeeping of the trigger events.
     killers: KillTracker,
+    /// Trigger events that fired while the map's group had no known
+    /// protected VM; each fires when a later discovery reveals one
+    /// ([`PendingFire`]).
+    pending_fires: BTreeMap<String, PendingFire>,
     /// Whether the SysRq escalation already fired once; the plan's
     /// "Escalate" action is emitted once per core lifetime.
     escalation_fired: bool,
@@ -73,6 +85,7 @@ impl FencingCore {
             map_configs: BTreeMap::new(),
             last_discovery: None,
             killers: KillTracker::default(),
+            pending_fires: BTreeMap::new(),
             escalation_fired: false,
         }
     }
@@ -188,6 +201,9 @@ impl FencingCore {
             let next = match event {
                 TriggerEvent::None => next,
                 TriggerEvent::Recovered => {
+                    // The recorded trigger event (if any) is obsolete now
+                    // that the map is healthy again.
+                    self.pending_fires.remove(&name);
                     actions.push(Action::ClearIssue {
                         key: format!("map_{name}"),
                     });
@@ -201,13 +217,16 @@ impl FencingCore {
                     let targets = self.killers.plan(&name, self.last_discovery.as_ref());
                     if targets.is_empty() {
                         // A dead map without protected VMs: no kill and no
-                        // escalation, just a WARNING; the phase stays
-                        // `Failing` (kill_fired suppresses the re-trigger).
+                        // escalation, just a WARNING. The event is recorded
+                        // and fires when a discovery reveals the group's
+                        // first protected VM; the phase stays `Failing`
+                        // (kill_fired suppresses the re-trigger).
                         actions.push(Action::SetIssue {
                             key: format!("map_{name}"),
                             level: IssueLevel::Warning,
                             message: format!("map {name} dead, no protected VMs"),
                         });
+                        self.pending_fires.insert(name.clone(), PendingFire::Kill);
                         next
                     } else {
                         self.killers.start_episode(&name, &targets);
@@ -224,14 +243,87 @@ impl FencingCore {
                     }
                 }
                 TriggerEvent::Escalate(reason) => {
-                    if !self.escalation_fired {
-                        self.escalation_fired = true;
-                        actions.push(Action::Escalate(reason));
+                    // The reason names the escalated map; the loop variable is
+                    // the monitored map, so a vanished map (no reply entry and
+                    // no config) still gets its own name in the escalation.
+                    let reason = match reason {
+                        EscalationReason::KillTimeout { vmids, .. } => {
+                            EscalationReason::KillTimeout {
+                                map: name.clone(),
+                                vmids,
+                            }
+                        }
+                        EscalationReason::QueuesForever { .. } => {
+                            EscalationReason::QueuesForever { map: name.clone() }
+                        }
+                        EscalationReason::NoQueueTime { .. } => {
+                            EscalationReason::NoQueueTime { map: name.clone() }
+                        }
+                    };
+                    let targets = self.killers.plan(&name, self.last_discovery.as_ref());
+                    if targets.is_empty() {
+                        // A dead map without protected VMs: no escalation,
+                        // just a WARNING with the reason. The event is
+                        // recorded and fires when a discovery reveals the
+                        // group's first protected VM; the phase stays
+                        // `Failing` (kill_fired suppresses the re-trigger).
+                        let reason_text = match &reason {
+                            EscalationReason::KillTimeout { .. } => "kill timed out",
+                            EscalationReason::QueuesForever { .. } => "queues forever",
+                            EscalationReason::NoQueueTime { .. } => "no usable queue time",
+                        };
+                        actions.push(Action::SetIssue {
+                            key: format!("map_{name}"),
+                            level: IssueLevel::Warning,
+                            message: format!("map {name} dead, no protected VMs; {reason_text}"),
+                        });
+                        self.pending_fires
+                            .insert(name.clone(), PendingFire::Escalate(reason));
+                        next
+                    } else {
+                        if !self.escalation_fired {
+                            self.escalation_fired = true;
+                            actions.push(Action::Escalate(reason));
+                        }
+                        MapPhase::Escalated
                     }
-                    MapPhase::Escalated
                 }
             };
             self.map_phases.insert(name, next);
+        }
+        // A map that vanished from a successful reply, whose episode already
+        // fired (the WARNING went out) and whose group has no known protected
+        // VM, leaves the state machine: the forgotten map must not accumulate
+        // state, and its issue is cleared because the condition is gone.
+        let forgotten: Vec<String> = self
+            .map_phases
+            .iter()
+            .filter_map(|(name, phase)| {
+                let fired = matches!(
+                    phase,
+                    MapPhase::Failing {
+                        kill_fired: true,
+                        ..
+                    }
+                );
+                let absent = !maps.iter().any(|map| map.name == *name);
+                let unused = self
+                    .killers
+                    .plan(name, self.last_discovery.as_ref())
+                    .is_empty();
+                if fired && absent && unused {
+                    Some(name.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for name in forgotten {
+            self.map_phases.remove(&name);
+            self.pending_fires.remove(&name);
+            actions.push(Action::ClearIssue {
+                key: format!("map_{name}"),
+            });
         }
         for (name, deadline_ms) in killing_before {
             // The escalation sweep escalates the timed-out maps; only the
@@ -340,12 +432,59 @@ impl FencingCore {
         }
     }
 
-    /// A successful discovery re-arms the dead maps: a protected VM on a
-    /// `Fenced` map whose instance is not pinned yet is killed at once, with
-    /// a fresh `Killing` deadline.
+    /// A successful discovery re-arms the maps whose trigger event fired
+    /// while no protected VM was known: the recorded kill or escalation
+    /// fires now. A protected VM on a `Fenced` map whose instance is not
+    /// pinned yet is killed at once, with a fresh `Killing` deadline.
     fn step_discovery(&mut self, now_ms: u64, discovery: &Discovery) -> Vec<Action> {
         self.last_discovery = Some(discovery.clone());
         let mut actions = Vec::new();
+        // The recorded events of the suppressed triggers fire with the first
+        // discovery that reveals a protected VM on their group; a group
+        // still without one keeps its event recorded.
+        let pending: Vec<(String, PendingFire)> = self
+            .pending_fires
+            .iter()
+            .map(|(name, fire)| (name.clone(), fire.clone()))
+            .collect();
+        self.pending_fires.clear();
+        for (name, fire) in pending {
+            let targets = self.killers.plan(&name, Some(discovery));
+            if targets.is_empty() {
+                self.pending_fires.insert(name, fire);
+                continue;
+            }
+            // The stale "no protected VMs" warning is cleared with the event
+            // that replaces it.
+            actions.push(Action::ClearIssue {
+                key: format!("map_{name}"),
+            });
+            match fire {
+                PendingFire::Kill => {
+                    self.killers.start_episode(&name, &targets);
+                    for target in &targets {
+                        actions.push(Action::Kill {
+                            vmid: target.vmid,
+                            process: target.process.clone(),
+                            map: name.clone(),
+                        });
+                    }
+                    self.map_phases.insert(
+                        name,
+                        MapPhase::Killing {
+                            deadline_ms: now_ms.saturating_add(self.opts.kill_timeout_ms),
+                        },
+                    );
+                }
+                PendingFire::Escalate(reason) => {
+                    if !self.escalation_fired {
+                        self.escalation_fired = true;
+                        actions.push(Action::Escalate(reason));
+                    }
+                    self.map_phases.insert(name, MapPhase::Escalated);
+                }
+            }
+        }
         let fenced: Vec<String> = self
             .map_phases
             .iter()
@@ -1109,6 +1248,202 @@ mod tests {
             Vec::new()
         );
         assert_eq!(core.map_states()["mpathd"], "failing");
+    }
+
+    /// A discovery with the single protected VM 100 on mpatha.
+    fn discovery_100() -> Discovery {
+        Discovery {
+            vms: vec![ProtectedVm {
+                vmid: 100,
+                name: "vm100".to_string(),
+                maps: ["mpatha".to_string()].into(),
+                process: QemuProcess {
+                    pid: 1000,
+                    start_time: 100,
+                },
+            }],
+            warnings: Vec::new(),
+        }
+    }
+
+    /// The successful `Maps` reply with `dead` dead and the other maps
+    /// alive; `queueing` is the runtime state of the dead map.
+    fn reply_with(dead: &str, queueing: &str) -> Vec<MultipathMap> {
+        ["mpatha", "mpathb", "mpathc"]
+            .iter()
+            .map(|name| {
+                if *name == dead {
+                    map(name, Some(queueing), false)
+                } else {
+                    map(name, None, true)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn vanished_unused_map_never_escalates() {
+        // No protected VM is ever known for the vanished map: the trigger
+        // fires once as a WARNING (the escalation is suppressed), the
+        // forgotten map leaves the state machine and no SysRq escalation
+        // ever fires.
+        let mut core = FencingCore::new(opts());
+        // Polls 1-5: the unused map is dead with no usable queueing state;
+        // the debounce has not passed yet.
+        for poll in 1..6 {
+            let mut maps = reply_dead(&[]);
+            maps.push(map("mpathx", None, false));
+            assert_eq!(
+                core.step(36_400 + (poll - 1) * 5_000, &Observation::Maps(Ok(maps))),
+                Vec::new()
+            );
+        }
+        // Poll 6: the map vanished from the successful reply (the operator
+        // removed the unused LUN). The episode fires with no protected VM
+        // known: WARNING only, and the forgotten map leaves the state
+        // machine.
+        assert_eq!(
+            core.step(61_400, &Observation::Maps(Ok(reply_dead(&[])))),
+            vec![
+                Action::SetIssue {
+                    key: "map_mpathx".to_string(),
+                    level: IssueLevel::Warning,
+                    message: "map mpathx dead, no protected VMs; no usable queue time".to_string(),
+                },
+                Action::ClearIssue {
+                    key: "map_mpathx".to_string(),
+                },
+            ]
+        );
+        // The map is gone from the state machine: later polls are silent.
+        for poll in 7..10 {
+            assert_eq!(
+                core.step(
+                    36_400 + (poll - 1) * 5_000,
+                    &Observation::Maps(Ok(reply_dead(&[])))
+                ),
+                Vec::new()
+            );
+        }
+        assert!(!core.map_states().contains_key("mpathx"));
+    }
+
+    #[test]
+    fn unused_map_queueing_on_only_warns() {
+        // An unused map with queueing "on" fires the escalation trigger but
+        // no protected VM is known: the escalation is suppressed to a
+        // WARNING and the map keeps waiting for a discovery.
+        let mut core = FencingCore::new(opts());
+        for poll in 1..6 {
+            assert_eq!(
+                core.step(
+                    36_400 + (poll - 1) * 5_000,
+                    &Observation::Maps(Ok(reply_with("mpatha", "on")))
+                ),
+                Vec::new()
+            );
+        }
+        // Poll 6: the QueuesForever trigger fires but the group has no
+        // known protected VM: WARNING only, never Action::Escalate.
+        assert_eq!(
+            core.step(61_400, &Observation::Maps(Ok(reply_with("mpatha", "on")))),
+            vec![Action::SetIssue {
+                key: "map_mpatha".to_string(),
+                level: IssueLevel::Warning,
+                message: "map mpatha dead, no protected VMs; queues forever".to_string(),
+            }]
+        );
+        // Further polls are silent while the map stays dead and unused.
+        assert_eq!(
+            core.step(66_400, &Observation::Maps(Ok(reply_with("mpatha", "on")))),
+            Vec::new()
+        );
+        assert_eq!(core.map_states()["mpatha"], "failing");
+    }
+
+    #[test]
+    fn kill_after_late_discovery() {
+        // The kill trigger fires while no discovery is known: the map stays
+        // Failing with a WARNING. The first successful discovery afterwards
+        // reveals the protected VM, so the kill fires then.
+        let mut core = FencingCore::new(opts());
+        for poll in 1..6 {
+            assert_eq!(
+                core.step(
+                    36_400 + (poll - 1) * 5_000,
+                    &Observation::Maps(Ok(reply("mpatha")))
+                ),
+                Vec::new()
+            );
+        }
+        // Poll 6: the trigger fires but no protected VM is known yet: the
+        // warning stands in for the kill.
+        assert_eq!(
+            core.step(61_400, &Observation::Maps(Ok(reply("mpatha")))),
+            vec![Action::SetIssue {
+                key: "map_mpatha".to_string(),
+                level: IssueLevel::Warning,
+                message: "map mpatha dead, no protected VMs".to_string(),
+            }]
+        );
+        // The late discovery reveals the protected VM on the dead map: the
+        // pending kill fires now, with a fresh deadline.
+        assert_eq!(
+            core.step(66_400, &Observation::Discovery(Ok(discovery_100()))),
+            vec![
+                Action::ClearIssue {
+                    key: "map_mpatha".to_string(),
+                },
+                Action::Kill {
+                    vmid: 100,
+                    process: QemuProcess {
+                        pid: 1000,
+                        start_time: 100,
+                    },
+                    map: "mpatha".to_string(),
+                },
+            ]
+        );
+        assert_eq!(core.map_states()["mpatha"], "killing");
+    }
+
+    #[test]
+    fn escalation_after_late_discovery() {
+        // The escalation trigger fired while no protected VM was known; once
+        // the discovery reveals one, the escalation fires.
+        let mut core = FencingCore::new(opts());
+        for poll in 1..6 {
+            assert_eq!(
+                core.step(
+                    36_400 + (poll - 1) * 5_000,
+                    &Observation::Maps(Ok(reply_with("mpatha", "on")))
+                ),
+                Vec::new()
+            );
+        }
+        // Poll 6: suppressed to the WARNING (see unused_map_queueing_on_only_warns).
+        assert_eq!(
+            core.step(61_400, &Observation::Maps(Ok(reply_with("mpatha", "on")))),
+            vec![Action::SetIssue {
+                key: "map_mpatha".to_string(),
+                level: IssueLevel::Warning,
+                message: "map mpatha dead, no protected VMs; queues forever".to_string(),
+            }]
+        );
+        // The late discovery reveals the protected VM: the suppressed
+        // QueuesForever escalation fires now.
+        assert_eq!(
+            core.step(66_400, &Observation::Discovery(Ok(discovery_100()))),
+            vec![
+                Action::ClearIssue {
+                    key: "map_mpatha".to_string(),
+                },
+                Action::Escalate(EscalationReason::QueuesForever {
+                    map: "mpatha".to_string(),
+                }),
+            ]
+        );
+        assert_eq!(core.map_states()["mpatha"], "escalated");
     }
 
     #[test]

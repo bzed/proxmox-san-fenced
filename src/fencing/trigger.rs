@@ -87,6 +87,24 @@ pub(crate) enum TriggerEvent {
     Escalate(EscalationReason),
 }
 
+/// A trigger event that fired while the map's group had no known protected
+/// VM: no successful discovery was known at the time, so neither the kill
+/// nor the escalation could be carried out.
+///
+/// The core records the event and resolves it once a successful discovery
+/// reveals the first protected VM of the map's group (the kill fires, or the
+/// recorded escalation is emitted), or the map recovers or is forgotten by
+/// the state machine and the event is dropped. A map episode fires its
+/// trigger event once ([`MapPhase::Failing`]'s `kill_fired` flag), so the
+/// re-arm path is the only way the event fires again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PendingFire {
+    /// The kill trigger fired while no protected VM was known.
+    Kill,
+    /// The escalation trigger fired while no protected VM was known.
+    Escalate(EscalationReason),
+}
+
 /// Advances one map by the observation of one poll.
 ///
 /// `map` is the map as it appeared in a successful `show maps json` reply,
