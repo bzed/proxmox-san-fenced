@@ -51,7 +51,7 @@ use crate::{PveSanClient, PveSanResult, VmDisk};
 ///
 /// All four roots are plain paths so that tests can point discovery at a
 /// generated sysfs/proc/dev tree instead of the real host.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HostPaths {
     /// Root of the sysfs tree; the device-mapper topology is read from
     /// `<sys_root>/block/dm-N/`.
@@ -477,10 +477,24 @@ impl PveSanClient {
 
 #[cfg(test)]
 mod tests {
-    use super::lv_dm_name;
+    use super::{lv_dm_name, HostPaths};
+    use std::path::PathBuf;
 
     #[test]
     fn lv_dm_name_doubles_dashes() {
         assert_eq!(lv_dm_name("vg-san-01", "lv-0001"), "vg--san--01-lv--0001");
+    }
+
+    #[test]
+    fn host_paths_round_trips_through_serde() {
+        let paths = HostPaths {
+            sys_root: PathBuf::from("/sys"),
+            proc_root: PathBuf::from("/proc"),
+            dev_root: PathBuf::from("/dev"),
+            qemu_pid_dir: PathBuf::from("/var/run/qemu-server"),
+        };
+        let json = serde_json::to_string(&paths).unwrap();
+        let back: HostPaths = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, paths);
     }
 }
