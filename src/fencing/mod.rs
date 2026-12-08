@@ -17,10 +17,14 @@
 //!   and timestamps always produce the same actions.
 
 mod core;
+mod discovery;
+mod episodes;
 mod kills;
 mod map;
 mod pid_watch;
 mod policy;
+#[cfg(test)]
+mod testutil;
 mod trigger;
 mod types;
 
