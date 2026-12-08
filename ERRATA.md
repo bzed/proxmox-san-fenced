@@ -23,16 +23,18 @@ Collected with `collect-sysfs-mock.sh` from a real Proxmox VE node.
     integration tests. `collect-sysfs-mock.sh` now collects
     `dm/uuid`, so future captures do not have this gap.
 
-## pve-san-capture tests
+## Capture tool and anonymizer tests
 
-The tool that records new test data is itself tested before any capture
-exists, so some tests use synthetic data. Captures made with
+The capture tool and the shared `libsan-anonymize` library are tested before
+any capture exists, so some tests use synthetic data. Captures made with
 `pve-san-capture` will replace it.
 
-- `harvests_lvm_report` (`anonymize/harvest.rs`): there is no capture of
-  `vgs`/`lvs --reportformat json`; the report is written inline in the test.
-- `harvests_storage_config` (`anonymize/harvest.rs`): there is no capture of
-  `pvesh get /storage`; the storage configuration is written inline in the test.
+- `harvests_lvm_report` (`libsan-anonymize/src/harvest.rs`): there is no
+  capture of `vgs`/`lvs --reportformat json`; the report is written inline in
+  the test.
+- `harvests_storage_config` (`libsan-anonymize/src/harvest.rs`): there is no
+  capture of `pvesh get /storage`; the storage configuration is written inline
+  in the test.
 - `baseline_sources_cover_spec` (`sources.rs`) and the end-to-end tests in
   `tools/pve-san-capture/tests/capture_test.rs`: there is no capture of
   `/sys/class/fc_host` or `/sys/class/fc_remote_ports`; the tests build small

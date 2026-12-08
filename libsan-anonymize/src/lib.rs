@@ -1,10 +1,30 @@
-//! Consistent anonymization of everything the tool writes.
+//! Consistent anonymization of captured SAN data.
 //!
 //! Two layers: a dictionary of real values learned from structured sources
 //! (replaced literally, longest first, never inside a longer token), then
 //! pattern scrubbers for values nobody told the dictionary about. The same
 //! real value always gets the same placeholder within a run. The mapping
 //! lives in memory only.
+//!
+//! # Usage
+//!
+//! Teach the [`Anonymizer`] the real values of a run with the
+//! `harvest_*` functions (they parse the structured capture sources
+//! leniently), then pass every byte that leaves the tool through
+//! [`Anonymizer::anonymize`]. [`Anonymizer::leaks`] reports the learned real
+//! values that survived, so a run can be checked before it is published.
+//! Placeholders follow the style of the existing `test-data/` (for example
+//! `test-vm-001`, `san-storage-01`, `vg-san-01`).
+//!
+//! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
+//!
+//! This program is free software: you can redistribute it and/or modify
+//! it under the terms of the GNU Affero General Public License as published by
+//! the Free Software Foundation, either version 3 of the License, or
+//! (at your option) any later version.
+//!
+//! You should have received a copy of the GNU Affero General Public License
+//! along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -15,29 +35,46 @@ mod harvest;
 mod placeholder;
 mod scrub;
 
-pub(crate) use harvest::{
+pub use harvest::{
     harvest_lvm, harvest_maps, harvest_nodes, harvest_pvesh_qemu, harvest_san_query,
     harvest_storage, harvest_sysfs_files, harvest_vm_config,
 };
 use scrub::Scrubber;
 
+/// The kind of a real value, which fixes the placeholder format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ValueKind {
+pub enum ValueKind {
+    /// A device-mapper/multipath WWID (`3600...`).
     Wwid,
+    /// A World Wide Name or port name (`0x5...`).
     Wwn,
+    /// A disk serial number.
     Serial,
+    /// A cluster node name.
     NodeName,
+    /// A virtual machine name.
     VmName,
+    /// A volume group name.
     VgName,
+    /// A logical volume or thin pool name.
     LvName,
+    /// A storage ID from the PVE storage configuration.
     StorageId,
+    /// A MAC address.
     Mac,
+    /// A UUID (VM generation ID, SMBIOS UUID, ...).
     Uuid,
+    /// An IPv4 address.
     Ipv4,
+    /// An IPv6 address.
     Ipv6,
+    /// A SCSI vendor string.
     Vendor,
+    /// A SCSI product string.
     Product,
+    /// A SCSI revision string.
     Revision,
+    /// A VM tag.
     Tag,
 }
 
@@ -86,7 +123,13 @@ struct Group {
 }
 
 /// Replaces real values by placeholders and finds the ones that slipped through.
-pub(crate) struct Anonymizer {
+///
+/// An [`Anonymizer`] is stateful: values are learned ([`Anonymizer::learn`],
+/// the `harvest_*` functions) and every [`Anonymizer::anonymize`] call
+/// replaces the learned values and scrubs unknown values of the known value
+/// shapes, learning what it finds. One anonymizer covers one run: the same
+/// real value always maps to the same placeholder within it.
+pub struct Anonymizer {
     enabled: bool,
     counters: HashMap<ValueKind, u64>,
     groups: Vec<Group>,
@@ -111,7 +154,8 @@ fn is_bordered(data: &[u8], start: usize, end: usize) -> bool {
 }
 
 impl Anonymizer {
-    pub(crate) fn new() -> Self {
+    /// A new, enabled anonymizer with an empty dictionary.
+    pub fn new() -> Self {
         Self {
             enabled: true,
             counters: HashMap::new(),
@@ -124,8 +168,9 @@ impl Anonymizer {
         }
     }
 
-    /// An anonymizer for `--raw`: nothing is learned and nothing is replaced.
-    pub(crate) fn disabled() -> Self {
+    /// An anonymizer that neither learns nor replaces anything: output passes
+    /// through unchanged (used for the tool's `--raw` mode).
+    pub fn disabled() -> Self {
         Self {
             enabled: false,
             ..Self::new()
@@ -148,7 +193,7 @@ impl Anonymizer {
     ///
     /// Values shorter than three characters are ignored. Callers that find values
     /// by pattern must not pass placeholders, see `scrub`.
-    pub(crate) fn learn(&mut self, kind: ValueKind, real: &str) {
+    pub fn learn(&mut self, kind: ValueKind, real: &str) {
         let numeric = real.bytes().all(|b| b.is_ascii_digit());
         if !self.enabled || real.len() < 3 || numeric || IGNORED_WORDS.contains(&real) {
             return;
@@ -325,7 +370,7 @@ impl Anonymizer {
     }
 
     /// Replace learned values, then scrub unknown ones; both learn what they find.
-    pub(crate) fn anonymize(&mut self, input: &[u8]) -> Vec<u8> {
+    pub fn anonymize(&mut self, input: &[u8]) -> Vec<u8> {
         if !self.enabled {
             return input.to_vec();
         }
@@ -334,7 +379,7 @@ impl Anonymizer {
     }
 
     /// Replace learned values only, for `meta.json` where version strings must stay.
-    pub(crate) fn anonymize_dictionary_only(&mut self, input: &[u8]) -> Vec<u8> {
+    pub fn anonymize_dictionary_only(&mut self, input: &[u8]) -> Vec<u8> {
         if !self.enabled {
             return input.to_vec();
         }
@@ -342,7 +387,7 @@ impl Anonymizer {
     }
 
     /// Byte offsets of every learned real value (in any form) left in `data`.
-    pub(crate) fn leaks(&self, data: &[u8]) -> Vec<usize> {
+    pub fn leaks(&self, data: &[u8]) -> Vec<usize> {
         if !self.enabled {
             return Vec::new();
         }
@@ -371,6 +416,12 @@ impl Anonymizer {
                         && is_bordered(data, from, from + placeholder.len())
                 })
         })
+    }
+}
+
+impl Default for Anonymizer {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -508,7 +559,7 @@ mod tests {
     fn anonymized_maps_json_keeps_structure() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../test-data/multipathd/show_maps_json/mpatha_active_mpathb_failed.json"
+            "/../test-data/multipathd/show_maps_json/mpatha_active_mpathb_failed.json"
         );
         let raw = std::fs::read(path).unwrap();
         let original: serde_json::Value = serde_json::from_slice(&raw).unwrap();

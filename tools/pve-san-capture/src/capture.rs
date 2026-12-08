@@ -14,10 +14,6 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
-use crate::anonymize::{
-    harvest_lvm, harvest_maps, harvest_nodes, harvest_pvesh_qemu, harvest_san_query,
-    harvest_storage, harvest_sysfs_files, harvest_vm_config, Anonymizer, ValueKind,
-};
 use crate::cli::Cli;
 use crate::events::{EventDeriver, TimedEvent};
 use crate::kill::{KillAction, KillConfig, KillController};
@@ -27,6 +23,10 @@ use crate::probe::{ProbeOutcome, ProbeOutput, ProbeRecord, ProbeRunner};
 use crate::render::render;
 use crate::sources::{
     baseline_sources, fast_sources, journal_sources, read_qemu_pids, slow_sources, Source,
+};
+use libsan_anonymize::{
+    harvest_lvm, harvest_maps, harvest_nodes, harvest_pvesh_qemu, harvest_san_query,
+    harvest_storage, harvest_sysfs_files, harvest_vm_config, Anonymizer, ValueKind,
 };
 
 /// How a finished run ended; `main` maps it to the exit code.

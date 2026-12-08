@@ -16,6 +16,7 @@ The project consists of the following components:
 - **`pve-san-fenced` (Daemon)**: The main background service that continuously monitors multipath maps in use by running VMs on the Proxmox VE node. If persistent, complete storage loss is detected, it triggers a hardware fence using the Linux SysRq trigger (`/proc/sysrq-trigger`).
 - **`libmultipath` (Library)**: A Rust library that communicates with `multipathd` via its abstract namespace Unix socket using the protocol defined by `libmpathcmd`.
 - **`libpve-san` (Library)**: A Rust library that queries Proxmox VE VM configurations (either directly from local files or via `pvesh`), resolves disk-to-device mapping using `/sys/block` sysfs traversal and the `lsblk` crate, and returns structured info.
+- **`libsan-anonymize` (Library)**: A Rust library that replaces real SAN identifiers (WWIDs, WWNs, node/VM/storage/volume-group names, MACs, UUIDs, IPs, SCSI vendor/product/revision, tags) by placeholders in the style of `test-data/`, shared by the capture and replay tools.
 - **`pve-san-query` (Tool)**: A CLI tool to inspect the local Proxmox node's VM storage mappings in JSON format.
 - **`mpath-query` (Tool)**: A CLI tool that queries `multipathd` using commands like `show maps json` or `show config`.
 - **`pve-san-capture` (Tool)**: A test-node tool that records multipathd, FC, QEMU, pvesh, LVM and journal data during an externally cut FC outage (optionally killing one named PID) and writes anonymized files suitable for `test-data/`.

@@ -8,6 +8,7 @@ authors = ["Bernd Zeimetz <bernd@bzed.de>"]
 
 [dependencies]
 libmultipath = { path = "../../libmultipath" }
+libsan-anonymize = { path = "../../libsan-anonymize" }
 clap = { workspace = true }
 humantime = { workspace = true }
 regex = { workspace = true }

@@ -18,7 +18,6 @@
 //! GNU Affero General Public License for more details.
 //!
 
-mod anonymize;
 mod capture;
 mod cli;
 mod events;

@@ -8,6 +8,7 @@ helper tools.
 - `src/`: `pve-san-fenced` daemon (monitoring loop, fencer, config checks, status file)
 - `libmultipath/`: multipathd socket client library
 - `libpve-san/`: Proxmox VE VM/disk discovery library (pvesh or local file sources)
+- `libsan-anonymize/`: anonymization library (value dictionary and pattern scrubbers) shared by the capture and replay tools
 - `tools/`: helper and mock tools (`mpath-query`, `pve-san-query`, `pve-san-capture`, `mpath-mockd`, `pvesh-mock`)
 - `test-data/`: real-life captured data used by the tests, never edit it (`test-data/captures/`: complete `pve-san-capture` runs, one directory per session)
 - `lab/`: reproducible test labs (`lab/iscsi-multipath/`: libvirt iSCSI dual-path stand-in for an FC SAN, scripts and README, Debian/Linux host only)

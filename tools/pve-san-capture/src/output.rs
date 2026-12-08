@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use serde::Serialize;
 
-use crate::anonymize::Anonymizer;
+use libsan_anonymize::Anonymizer;
 
 /// `<output-dir>/<UTC timestamp>-<scenario>/`
 pub(crate) struct RunDir {
@@ -67,7 +67,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
-    use crate::anonymize::{Anonymizer, ValueKind};
+    use libsan_anonymize::{Anonymizer, ValueKind};
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pcap-{name}-{}", std::process::id()));

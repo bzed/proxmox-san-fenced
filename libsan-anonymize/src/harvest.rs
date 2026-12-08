@@ -45,7 +45,7 @@ fn is_disk_key(key: &str) -> bool {
 }
 
 /// `multipathd show maps json`: WWIDs, array identity and FC port names.
-pub(crate) fn harvest_maps(anon: &mut Anonymizer, json: &[u8]) {
+pub fn harvest_maps(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
     for map in doc["maps"].as_array().into_iter().flatten() {
         learn_str(anon, ValueKind::Wwid, &map["uuid"]);
@@ -66,7 +66,7 @@ pub(crate) fn harvest_maps(anon: &mut Anonymizer, json: &[u8]) {
 }
 
 /// `pvesh get /nodes/<node>/qemu`: VM names and tags.
-pub(crate) fn harvest_pvesh_qemu(anon: &mut Anonymizer, json: &[u8]) {
+pub fn harvest_pvesh_qemu(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
     for vm in doc.as_array().into_iter().flatten() {
         learn_str(anon, ValueKind::VmName, &vm["name"]);
@@ -75,7 +75,7 @@ pub(crate) fn harvest_pvesh_qemu(anon: &mut Anonymizer, json: &[u8]) {
 }
 
 /// `pvesh get /nodes/<node>/qemu/<vmid>/config`: names, storage, MACs and UUIDs.
-pub(crate) fn harvest_vm_config(anon: &mut Anonymizer, json: &[u8]) {
+pub fn harvest_vm_config(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
     let Some(config) = doc.as_object() else {
         return;
@@ -114,7 +114,7 @@ pub(crate) fn harvest_vm_config(anon: &mut Anonymizer, json: &[u8]) {
 /// The storage configuration is the authoritative source of the names used in
 /// VM disk specs (`<storage id>:<volume>`); learning them here catches the
 /// values even when no VM configuration is recorded.
-pub(crate) fn harvest_storage(anon: &mut Anonymizer, json: &[u8]) {
+pub fn harvest_storage(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
     for entry in doc.as_array().into_iter().flatten() {
         learn_str(anon, ValueKind::StorageId, &entry["storage"]);
@@ -124,7 +124,7 @@ pub(crate) fn harvest_storage(anon: &mut Anonymizer, json: &[u8]) {
 }
 
 /// `pvesh get /nodes`: cluster node names.
-pub(crate) fn harvest_nodes(anon: &mut Anonymizer, json: &[u8]) {
+pub fn harvest_nodes(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
     for node in doc.as_array().into_iter().flatten() {
         learn_str(anon, ValueKind::NodeName, &node["node"]);
@@ -132,7 +132,7 @@ pub(crate) fn harvest_nodes(anon: &mut Anonymizer, json: &[u8]) {
 }
 
 /// `vgs`/`lvs --reportformat json`: VG and LV names.
-pub(crate) fn harvest_lvm(anon: &mut Anonymizer, json: &[u8]) {
+pub fn harvest_lvm(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
     for report in doc["report"].as_array().into_iter().flatten() {
         for vg in report["vg"].as_array().into_iter().flatten() {
@@ -146,7 +146,7 @@ pub(crate) fn harvest_lvm(anon: &mut Anonymizer, json: &[u8]) {
 }
 
 /// `pve-san-query` output: node, VMs, disks and block device identity.
-pub(crate) fn harvest_san_query(anon: &mut Anonymizer, json: &[u8]) {
+pub fn harvest_san_query(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
     learn_str(anon, ValueKind::NodeName, &doc["node"]);
     for vm in doc["vms"].as_array().into_iter().flatten() {
@@ -165,7 +165,7 @@ pub(crate) fn harvest_san_query(anon: &mut Anonymizer, json: &[u8]) {
 }
 
 /// Mirrored sysfs files: FC port names and SCSI vendor/model/revision.
-pub(crate) fn harvest_sysfs_files(anon: &mut Anonymizer, files: &[(PathBuf, Vec<u8>)]) {
+pub fn harvest_sysfs_files(anon: &mut Anonymizer, files: &[(PathBuf, Vec<u8>)]) {
     for (path, content) in files {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -190,11 +190,7 @@ mod tests {
     use super::*;
 
     fn test_data(rel: &str) -> Vec<u8> {
-        std::fs::read(format!(
-            "{}/../../test-data/{rel}",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap()
+        std::fs::read(format!("{}/../test-data/{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap()
     }
 
     fn anonymized(anon: &mut Anonymizer, data: &[u8]) -> String {

@@ -20,7 +20,16 @@ regex = "1.12.4"
 rustix = { workspace = true, features = ["std", "process", "fs"] }
 
 [workspace]
-members = ["libmultipath", "libpve-san", "tools/mpath-query", "tools/mpath-mockd", "tools/pve-san-query", "tools/pvesh-mock", "tools/pve-san-capture"]
+members = [
+    "libmultipath",
+    "libpve-san",
+    "libsan-anonymize",
+    "tools/mpath-query",
+    "tools/mpath-mockd",
+    "tools/pve-san-query",
+    "tools/pvesh-mock",
+    "tools/pve-san-capture",
+]
 resolver = "2"
 
 [workspace.dependencies]
