@@ -8,6 +8,12 @@
 //!   pvesh-mock get /nodes/pve001/qemu/104/config --output-format json
 //!   pvesh-mock get /storage --output-format json
 //!
+//! The data files are read from the directory given by the
+//! PVE_SAN_TEST_DATA_DIR environment variable (default: the `test-data/pvesh`
+//! directory next to the binary). The `get /storage` query additionally
+//! honors the PVE_SAN_STORAGE_JSON override, which points it at any storage
+//! configuration file instead of the `storage.json` of the data dir.
+//!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
 //! This program is free software: you can redistribute it and/or modify
@@ -237,7 +243,12 @@ fn handle_get_vm_config(vmid: &str, test_data_dir: &std::path::Path) -> Option<S
 }
 
 fn handle_get_storage(test_data_dir: &std::path::Path) -> Option<String> {
-    // Serve the storage configuration from storage.json in the data dir
-    let filepath = test_data_dir.join("storage.json");
+    // Serve the storage configuration from the data dir, unless the
+    // PVE_SAN_STORAGE_JSON override points at another file; tests use the
+    // override to serve a fixture without copying it into the data dir.
+    let filepath = match env::var_os("PVE_SAN_STORAGE_JSON") {
+        Some(path) => PathBuf::from(path),
+        None => test_data_dir.join("storage.json"),
+    };
     fs::read_to_string(&filepath).ok()
 }

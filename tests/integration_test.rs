@@ -27,6 +27,18 @@ fn get_bin_path(name: &str) -> std::path::PathBuf {
     path.join(name)
 }
 
+/// The storage configuration fixture that stands in for the storage
+/// configuration of the captured test data. Tests that run the daemon
+/// against the captured data point pvesh-mock at it with the
+/// `PVE_SAN_STORAGE_JSON` override instead of keeping a copy in test-data/.
+fn fixture_storage_json() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("libpve-san")
+        .join("tests")
+        .join("fixtures")
+        .join("storage-capture.json")
+}
+
 struct TestContext {
     mock_daemon: Option<Child>,
     target_daemon: Option<Child>,
@@ -218,15 +230,17 @@ fn assert_status_file(status_file_path: &std::path::Path, expected_prefix: &str)
 /// Helper to start the pve-san-fenced daemon with custom PVE data sources.
 ///
 /// Discovery resolves the VM disks through the storage configuration (the
-/// `storage.json` of the pvesh mock data dir) and the device-mapper topology
-/// of `sys_root`, so tests that need a specific storage or disk layout pass
-/// generated data instead of the captured defaults.
+/// `storage_json` file served by pvesh-mock for `get /storage`) and the
+/// device-mapper topology of `sys_root`, so tests that need a specific
+/// storage or disk layout pass generated data instead of the captured
+/// defaults.
 fn start_fencer_with_dirs(
     ctx: &mut TestContext,
     node_name: &str,
     extra_args: &[&str],
     pvesh_dir: &Path,
     sys_root: &Path,
+    storage_json: &Path,
 ) {
     let fencer_bin = get_bin_path("pve-san-fenced");
     let pvesh_mock_bin = get_bin_path("pvesh-mock");
@@ -266,6 +280,7 @@ fn start_fencer_with_dirs(
     }
 
     cmd.env("PVE_SAN_TEST_DATA_DIR", pvesh_dir)
+        .env("PVE_SAN_STORAGE_JSON", storage_json)
         .env("PVE_SAN_SYS_PATH", sys_root)
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
@@ -286,6 +301,7 @@ fn start_fencer(ctx: &mut TestContext, node_name: &str, extra_args: &[&str]) {
         extra_args,
         &workspace.join("test-data/pvesh"),
         &workspace.join("test-data/sys"),
+        &fixture_storage_json(),
     );
 }
 
@@ -495,7 +511,14 @@ fn test_integration_transient_failure_recovery() {
     let (pvesh_dir, sys_root) = write_spanned_lun_data(&ctx.temp_dir, "pve001");
 
     // Start fencer daemon
-    start_fencer_with_dirs(&mut ctx, "pve001", &[], &pvesh_dir, &sys_root);
+    start_fencer_with_dirs(
+        &mut ctx,
+        "pve001",
+        &[],
+        &pvesh_dir,
+        &sys_root,
+        &pvesh_dir.join("storage.json"),
+    );
 
     // Sleep for 6 seconds to witness multiple cycles
     std::thread::sleep(Duration::from_secs(6));
@@ -765,6 +788,7 @@ fn test_integration_debug_log_mode() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
+        .env("PVE_SAN_STORAGE_JSON", fixture_storage_json())
         .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
@@ -843,6 +867,7 @@ fn test_integration_hanging_multipathd() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
+        .env("PVE_SAN_STORAGE_JSON", fixture_storage_json())
         .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
@@ -928,6 +953,7 @@ fn test_integration_unresponsive_multipathd_connection_timeout() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
+        .env("PVE_SAN_STORAGE_JSON", fixture_storage_json())
         .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
@@ -1003,6 +1029,7 @@ fn test_integration_unreachable_multipathd() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
+        .env("PVE_SAN_STORAGE_JSON", fixture_storage_json())
         .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
@@ -1064,7 +1091,14 @@ fn test_integration_partial_failure_fencing() {
     start_mockd(&mut ctx, "show maps json=mpatha_active_mpathb_failed.json");
 
     // Start fencer daemon
-    start_fencer_with_dirs(&mut ctx, "pve001", &[], &pvesh_dir, &sys_root);
+    start_fencer_with_dirs(
+        &mut ctx,
+        "pve001",
+        &[],
+        &pvesh_dir,
+        &sys_root,
+        &pvesh_dir.join("storage.json"),
+    );
 
     // The daemon should fence after 3 failures (max-failures 3, poll-interval 1s)
     let start = std::time::Instant::now();
@@ -1608,6 +1642,7 @@ fn test_integration_discovery_timestamp_no_stale() {
         .arg(&status_file_path);
 
     cmd.env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
+        .env("PVE_SAN_STORAGE_JSON", fixture_storage_json())
         .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")

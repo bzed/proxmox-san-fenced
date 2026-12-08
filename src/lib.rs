@@ -929,9 +929,26 @@ mod tests {
         }
 
         // Set the environment variables for mocking
-        let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR", "PVE_SAN_SYS_PATH"]);
+        let _guard = EnvGuard::new(&[
+            "PVE_SAN_TEST_DATA_DIR",
+            "PVE_SAN_SYS_PATH",
+            "PVE_SAN_STORAGE_JSON",
+        ]);
         env::set_var("PVE_SAN_TEST_DATA_DIR", &test_data);
         env::set_var("PVE_SAN_SYS_PATH", test_data.parent().unwrap().join("sys"));
+        // The storage configuration of the captured test data is served from
+        // the fixture, so the resolution does not depend on a file in
+        // test-data/.
+        env::set_var(
+            "PVE_SAN_STORAGE_JSON",
+            test_data
+                .parent()
+                .unwrap()
+                .join("libpve-san")
+                .join("tests")
+                .join("fixtures")
+                .join("storage-capture.json"),
+        );
 
         // Call discovery logic
         let result = discover_in_use_mpaths(

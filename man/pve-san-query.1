@@ -37,8 +37,9 @@ VM is protected by the fencer.
 .TP
 .B reason
 Why the VM is not protected, e.g.\&
-.BR lvm-thin " on multipath (the disk lives on an LVM-thin pool), a non-LVM
-disk on multipath, or a missing QEMU process. Null when the VM is protected.
+.BR lvm-thin " on multipath"
+(the disk lives on an LVM-thin pool), a non-LVM disk on multipath, or a
+missing QEMU process. Null when the VM is protected.
 .SH OPTIONS
 .TP
 .BI \-n ", " \-\-node " name"
@@ -55,5 +56,12 @@ Enable pretty-printed formatting for the JSON output.
 .TP
 .B \-v ", " \-\-verbose
 Enable verbose logging/output.
+.SH ENVIRONMENT
+.TP
+.B PVE_SAN_STORAGE_CFG
+Path of the storage configuration file read by the \fBlocal-files\fR query mode (default: /etc/pve/storage.cfg). The variable is ignored in \fBpvesh\fR mode, where the pvesh command decides what \fBget /storage\fR returns.
+.TP
+.B PVE_SAN_SYS_PATH
+Root of the sysfs tree used to resolve the device-mapper topology of the VM disks (default: /sys).
 .SH AUTHOR
 Bernd Zeimetz <bernd@bzed.de>

@@ -85,6 +85,18 @@ fn test_data_dir() -> PathBuf {
     workspace_root().join("test-data/pvesh")
 }
 
+/// Path of a storage configuration fixture in `libpve-san/tests/fixtures`.
+/// Tests point pvesh-mock (`PVE_SAN_STORAGE_JSON`) and the local-files mode
+/// (`PVE_SAN_STORAGE_CFG`) at these files instead of keeping a copy in the
+/// test data directory.
+fn storage_fixture(name: &str) -> PathBuf {
+    workspace_root()
+        .join("libpve-san")
+        .join("tests")
+        .join("fixtures")
+        .join(name)
+}
+
 /// Get the path to the pvesh-mock binary
 fn pvesh_mock_path() -> PathBuf {
     get_bin_path("pvesh-mock")
@@ -111,8 +123,18 @@ fn run_library_test(node: &str) -> Result<SanStorageInfo, PveSanError> {
     let pvesh_mock_path = pvesh_mock_path();
     let test_data = test_data_dir();
 
-    let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR", "PVE_SAN_SYS_PATH"]);
+    let _guard = EnvGuard::new(&[
+        "PVE_SAN_TEST_DATA_DIR",
+        "PVE_SAN_SYS_PATH",
+        "PVE_SAN_STORAGE_JSON",
+    ]);
     env::set_var("PVE_SAN_TEST_DATA_DIR", &test_data);
+    // The storage configuration of the captured test data is served from the
+    // fixture, so the resolution does not depend on a file in test-data/.
+    env::set_var(
+        "PVE_SAN_STORAGE_JSON",
+        storage_fixture("storage-capture.json"),
+    );
     // The real sysfs capture resolves the LVM disks of the test VMs to the
     // captured multipath maps.
     env::set_var("PVE_SAN_SYS_PATH", workspace_root().join("test-data/sys"));
@@ -285,6 +307,41 @@ fn test_pvesh_mock_get_vm_config() {
 
     // Check for disk
     assert!(data.get("virtio0").is_some(), "Should have virtio0 disk");
+}
+
+#[test]
+fn test_pvesh_mock_get_storage_uses_override() {
+    // The `get /storage` query is served from the file given by the
+    // PVE_SAN_STORAGE_JSON override, so tests can point it at a fixture
+    // without keeping a storage.json in the test data directory.
+    let _lock = ENV_LOCK.lock().unwrap();
+    let _guard = EnvGuard::new(&["PVE_SAN_STORAGE_JSON"]);
+    env::set_var("PVE_SAN_STORAGE_JSON", storage_fixture("storage-lab.json"));
+
+    let output = Command::new(pvesh_mock_path())
+        .args(["get", "/storage", "--output-format", "json"])
+        .env("PVE_SAN_TEST_DATA_DIR", test_data_dir())
+        .output()
+        .expect("Failed to run pvesh-mock");
+
+    assert!(
+        output.status.success(),
+        "pvesh-mock get /storage should succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let data: serde_json::Value =
+        serde_json::from_str(&String::from_utf8(output.stdout).expect("valid JSON")).unwrap();
+    let ids: Vec<&str> = data
+        .as_array()
+        .expect("array")
+        .iter()
+        .filter_map(|entry| entry.get("storage"))
+        .filter_map(|id| id.as_str())
+        .collect();
+    assert!(
+        ids.contains(&"san-storage-01"),
+        "override not used, got storage ids: {ids:?}"
+    );
 }
 
 #[test]
@@ -545,8 +602,18 @@ fn test_library_local_files_mode() {
     let _lock = ENV_LOCK.lock().unwrap();
     let test_data = test_data_dir();
 
-    let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR", "PVE_SAN_SYS_PATH"]);
+    let _guard = EnvGuard::new(&[
+        "PVE_SAN_TEST_DATA_DIR",
+        "PVE_SAN_SYS_PATH",
+        "PVE_SAN_STORAGE_CFG",
+    ]);
     std::env::set_var("PVE_SAN_TEST_DATA_DIR", &test_data);
+    // Local-files mode reads the storage configuration from the explicit
+    // override, not from a file in test-data/.
+    std::env::set_var(
+        "PVE_SAN_STORAGE_CFG",
+        storage_fixture("storage-capture.cfg"),
+    );
 
     let result = libpve_san::get_san_storage_info_sync("pve001");
 
@@ -579,9 +646,19 @@ fn test_library_sys_traversal_mode() {
     let test_data = test_data_dir();
     let mock_sys = workspace_root().join("test-data/sys");
 
-    let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR", "PVE_SAN_SYS_PATH"]);
+    let _guard = EnvGuard::new(&[
+        "PVE_SAN_TEST_DATA_DIR",
+        "PVE_SAN_SYS_PATH",
+        "PVE_SAN_STORAGE_CFG",
+    ]);
     std::env::set_var("PVE_SAN_TEST_DATA_DIR", &test_data);
     std::env::set_var("PVE_SAN_SYS_PATH", &mock_sys);
+    // Local-files mode reads the storage configuration from the explicit
+    // override, not from a file in test-data/.
+    std::env::set_var(
+        "PVE_SAN_STORAGE_CFG",
+        storage_fixture("storage-capture.cfg"),
+    );
 
     let result = libpve_san::get_san_storage_info_sync("pve001");
 

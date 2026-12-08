@@ -47,29 +47,49 @@ exists, so some tests use synthetic data. Captures made with
 ## PVE storage configuration
 
 No capture contains the PVE storage configuration (`pvesh get /storage` or
-`/etc/pve/storage.cfg`) yet. The fixtures
-`libpve-san/tests/fixtures/storage-lab.json` and
-`libpve-san/tests/fixtures/storage-lab.cfg` are hand-written to describe
-the iSCSI lab with the anonymized names of the capture: `san-storage-01`
-(type `lvm`, VG `vg-san-01`), `local` (type `dir`) and `local-lvm`
-(type `lvmthin`, VG `pve`, thin pool `data`). They stand in for the real
-configuration until a capture records one.
+`/etc/pve/storage.cfg`) yet. All storage configurations used by the tests are
+hand-written in `libpve-san/tests/fixtures/` and pointed at by the tests
+through the override environment variable of the respective parser:
+`PVE_SAN_STORAGE_JSON` for the `get /storage` query of pvesh-mock and
+`PVE_SAN_STORAGE_CFG` for the local-files mode of libpve-san. No test keeps a
+copy of a storage configuration in `test-data/`.
 
-The mock-test data `test-data/pvesh/storage.json` and `test-data/pve/storage.cfg`
-are likewise fabricated stand-ins for the storage configuration of the
-anonymized pvesh capture: they declare the storage IDs used by the captured
-VM configs (`local`, `storage-nvme-001`, `local-lvm`, `storage-pool-001`,
-`storage-pool-002`) with the same types and volume group names.
+- `storage-lab.json` and `storage-lab.cfg`: the iSCSI lab with the
+  anonymized names of the capture: `san-storage-01` (type `lvm`, VG
+  `vg-san-01`), `local` (type `dir`, path `/var/lib/vz`) and `local-lvm`
+  (type `lvmthin`, VG `pve`, thin pool `data`). Used by the parser unit
+  tests `parses_storage_json` and `parses_storage_cfg`
+  (`libpve-san/src/storage.rs`), by the storage-override test
+  `test_pvesh_mock_get_storage_uses_override`, and by the generated data
+  directories of the libpve-san integration tests
+  `storage_id_differs_from_vg_name`, `thin_on_multipath_is_warned`,
+  `raw_mapper_disk_is_warned`, `pid_with_wrong_cmdline_is_not_protected` and
+  `missing_pid_file_is_not_protected` (which copy the fixture into their
+  data directory).
+- `storage-capture.json` and `storage-capture.cfg`: the storage configuration
+  of the anonymized pvesh capture: they declare the storage IDs used by the
+  captured VM configs (`local`, `storage-nvme-001`, `local-lvm`,
+  `storage-pool-001`, `storage-pool-002`) with the same types and volume
+  group names. Served through the overrides to the libpve-san integration
+  tests that resolve VM disks (`run_library_test`:
+  `test_library_with_mock_list_vms`, `test_library_with_mock_parse_vm_104`,
+  `test_library_with_mock_parse_vm_117`, `test_library_with_mock_parse_vm_141`,
+  `test_library_with_mock_parse_vm_145`, `test_library_with_mock_parse_vm_147`,
+  `test_stopped_vms_not_included`, `test_vm_tags_preserved`,
+  `test_vmid_extraction_from_pve001_qemu_json`; plus
+  `test_library_local_files_mode` and `test_library_sys_traversal_mode`,
+  which use the `.cfg` variant), to
+  `test_discover_in_use_mpaths_integration` in `src/lib.rs`, and to the
+  daemon integration tests and the pve-san-query integration tests that run
+  the captured data (the `start_fencer` helper, the manual spawn sites and
+  `run_pve_san_query`).
 
-- Affected tests: `parses_storage_json`, `parses_storage_cfg`,
-  `lvm_without_vgname_is_an_error` and `unknown_type_is_other`
-  (libpve-san, `src/storage.rs`); the libpve-san integration tests that
-  resolve VM disks through the storage configuration
-  (`storage_id_differs_from_vg_name`, `thin_on_multipath_is_warned`,
-  `raw_mapper_disk_is_warned`, `pid_with_wrong_cmdline_is_not_protected`,
-  `missing_pid_file_is_not_protected`, `test_wwid_named_map_detection`,
-  `test_library_with_mock_parse_vm_104`, `test_library_sys_traversal_mode`,
-  `test_library_local_files_mode`), the daemon test
-  `test_integration_disappeared_paths_fencing` and the pve-san-query test
-  `query_reports_unprotected_reason` (which generates its own storage
-  configuration fixture inline).
+The generated-data tests (`test_wwid_named_map_detection`,
+`test_integration_disappeared_paths_fencing`,
+`test_integration_wwid_named_maps_fencing`,
+`test_integration_transient_failure_recovery`,
+`test_integration_partial_failure_fencing` and
+`query_reports_unprotected_reason`) generate their own storage configuration
+inline in their data directories; the parser tests
+`lvm_without_vgname_is_an_error` and `unknown_type_is_other` test the parsers
+with inline configurations.

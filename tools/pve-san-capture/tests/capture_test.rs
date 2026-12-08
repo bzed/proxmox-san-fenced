@@ -128,6 +128,17 @@ impl Ctx {
             ])
             .args(extra)
             .env("PVE_SAN_TEST_DATA_DIR", workspace().join("test-data/pvesh"))
+            // The storage configuration of the captured test data is served
+            // from the fixture, so the probe does not depend on a file in
+            // test-data/.
+            .env(
+                "PVE_SAN_STORAGE_JSON",
+                workspace()
+                    .join("libpve-san")
+                    .join("tests")
+                    .join("fixtures")
+                    .join("storage-capture.json"),
+            )
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
         if !extra.contains(&"--vgs-command") {

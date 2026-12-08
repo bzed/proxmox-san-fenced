@@ -66,15 +66,26 @@ fn pve_san_query_path() -> PathBuf {
 
 static RUN_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// Run pve-san-query with pvesh-mock in PATH.
+/// Run pve-san-query with pvesh-mock in PATH against the captured test data.
 fn run_pve_san_query(args: &[&str]) -> Vec<u8> {
-    run_pve_san_query_in(args, &test_data_dir(), None)
+    run_pve_san_query_in(args, &test_data_dir(), None, Some("storage-capture"))
 }
 
 /// Run pve-san-query with pvesh-mock in PATH, pointing the tool at a custom
 /// test-data directory and, optionally, a custom sysfs root (so the device
 /// topology of a generated fixture is used instead of the real `/sys`).
-fn run_pve_san_query_in(args: &[&str], data_dir: &Path, sys_root: Option<&Path>) -> Vec<u8> {
+///
+/// If `storage_fixture` names a storage configuration fixture (the file name
+/// without extension under `libpve-san/tests/fixtures`), both storage parsers
+/// are pointed at it through their override environment variables
+/// (`PVE_SAN_STORAGE_CFG`, `PVE_SAN_STORAGE_JSON`) instead of the data
+/// directory's own storage configuration.
+fn run_pve_san_query_in(
+    args: &[&str],
+    data_dir: &Path,
+    sys_root: Option<&Path>,
+    storage_fixture: Option<&str>,
+) -> Vec<u8> {
     let _lock = TEST_MUTEX.lock().unwrap();
     let count = RUN_COUNTER.fetch_add(1, Ordering::SeqCst);
     let unique_temp = env::temp_dir().join(format!(
@@ -102,6 +113,9 @@ fn run_pve_san_query_in(args: &[&str], data_dir: &Path, sys_root: Option<&Path>)
         if sys_root.is_some() {
             guard_keys.push("PVE_SAN_SYS_PATH");
         }
+        if storage_fixture.is_some() {
+            guard_keys.extend_from_slice(&["PVE_SAN_STORAGE_CFG", "PVE_SAN_STORAGE_JSON"]);
+        }
         let _guard = EnvGuard::new(&guard_keys);
         env::set_var("PATH", new_path);
 
@@ -109,6 +123,20 @@ fn run_pve_san_query_in(args: &[&str], data_dir: &Path, sys_root: Option<&Path>)
         env::set_var("PVE_SAN_TEST_DATA_DIR", data_dir);
         if let Some(sys_root) = sys_root {
             env::set_var("PVE_SAN_SYS_PATH", sys_root);
+        }
+        if let Some(fixture) = storage_fixture {
+            let fixtures = workspace_root()
+                .join("libpve-san")
+                .join("tests")
+                .join("fixtures");
+            env::set_var(
+                "PVE_SAN_STORAGE_CFG",
+                fixtures.join(format!("{fixture}.cfg")),
+            );
+            env::set_var(
+                "PVE_SAN_STORAGE_JSON",
+                fixtures.join(format!("{fixture}.json")),
+            );
         }
 
         // Run pve-san-query
@@ -213,11 +241,27 @@ fn test_pve_san_query_with_output_file() {
         // Set PATH to include temp dir with our mock pvesh
         let path = env::var_os("PATH").unwrap();
         let new_path = format!("{}:{}", unique_temp.display(), path.to_string_lossy());
-        let _guard = EnvGuard::new(&["PATH", "PVE_SAN_TEST_DATA_DIR"]);
+        let _guard = EnvGuard::new(&[
+            "PATH",
+            "PVE_SAN_TEST_DATA_DIR",
+            "PVE_SAN_STORAGE_CFG",
+            "PVE_SAN_STORAGE_JSON",
+        ]);
         env::set_var("PATH", new_path);
 
         // Set environment variable for pvesh-mock
         env::set_var("PVE_SAN_TEST_DATA_DIR", test_data_dir());
+        // The storage configuration of the captured test data is served from
+        // the fixture, so the query does not depend on a file in test-data/.
+        let fixtures = workspace_root()
+            .join("libpve-san")
+            .join("tests")
+            .join("fixtures");
+        env::set_var("PVE_SAN_STORAGE_CFG", fixtures.join("storage-capture.cfg"));
+        env::set_var(
+            "PVE_SAN_STORAGE_JSON",
+            fixtures.join("storage-capture.json"),
+        );
 
         // Run pve-san-query with output file
         let output = Command::new(pve_san_query_path())
@@ -421,6 +465,7 @@ fn query_reports_unprotected_reason() {
         &["--node", "pve001", "--mode", "pvesh"],
         &root.join("pvesh"),
         Some(&root.join("sys")),
+        None,
     );
     fs::remove_dir_all(&root).ok();
 

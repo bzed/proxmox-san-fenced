@@ -2,6 +2,7 @@
     {
         "content": "images,iso,snippets,backup,vztmpl,rootdir",
         "disable": 0,
+        "path": "/var/lib/vz",
         "storage": "local",
         "type": "dir"
     },
