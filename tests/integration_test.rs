@@ -12,8 +12,11 @@
 
 use std::env;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// Helper to dynamically find workspace binaries whether running via `cargo test` (target/debug)
@@ -40,8 +43,8 @@ fn fixture_storage_json() -> PathBuf {
 }
 
 struct TestContext {
-    mock_daemon: Option<Child>,
-    target_daemon: Option<Child>,
+    mock_daemon: Option<PipedChild>,
+    target_daemon: Option<PipedChild>,
     temp_dir: PathBuf,
     socket_path: String,
 }
@@ -90,6 +93,101 @@ impl Drop for TestContext {
     }
 }
 
+/// A tracked child process whose stdout/stderr are read by background
+/// threads.
+///
+/// The daemon and mocks under test log at debug level and a pipe on this
+/// system holds only a few kilobytes. Without draining, the child blocks in
+/// write(2) once the pipe fills up and the whole test freezes. Every tracked
+/// child therefore gets both streams read continuously, and the harness
+/// inspects the captured logs when it waits for the child to finish.
+struct PipedChild {
+    child: Child,
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+    drains: Vec<JoinHandle<()>>,
+}
+
+impl PipedChild {
+    /// Take over the child's piped output into drain threads and hand back
+    /// the wrapper used to control and inspect the process.
+    fn from_child(mut child: Child) -> Self {
+        let stdout = Arc::new(Mutex::new(Vec::new()));
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let mut drains = Vec::new();
+        if let Some(stream) = child.stdout.take() {
+            drains.push(drain_output(stream, stdout.clone(), "stdout-drain"));
+        }
+        if let Some(stream) = child.stderr.take() {
+            drains.push(drain_output(stream, stderr.clone(), "stderr-drain"));
+        }
+        Self {
+            child,
+            stdout,
+            stderr,
+            drains,
+        }
+    }
+
+    /// Wait for the process to exit and return its captured output.
+    fn wait_with_output(&mut self) -> io::Result<std::process::Output> {
+        let status = self.child.wait()?;
+        self.join_drains();
+        Ok(std::process::Output {
+            status,
+            stdout: self.stdout.lock().expect("drain buffer").clone(),
+            stderr: self.stderr.lock().expect("drain buffer").clone(),
+        })
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        self.child.kill()
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let status = self.child.wait()?;
+        self.join_drains();
+        Ok(status)
+    }
+
+    /// Ensure the drain threads have finished so all captured logs are in
+    /// the buffers; called after the child is known to have exited.
+    fn join_drains(&mut self) {
+        for drain in std::mem::take(&mut self.drains) {
+            let _ = drain.join();
+        }
+    }
+}
+
+impl Drop for PipedChild {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+        self.join_drains();
+    }
+}
+
+/// Read one child stream into `buffer` until EOF; ends when the child closes
+/// the stream. Read errors only abort the capture, they never block.
+fn drain_output(
+    mut reader: impl Read + Send + 'static,
+    buffer: Arc<Mutex<Vec<u8>>>,
+    name: &str,
+) -> JoinHandle<()> {
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            let mut sink = Vec::new();
+            let _ = io::copy(&mut reader, &mut sink);
+            *buffer.lock().expect("drain buffer") = sink;
+        })
+        .expect("failed to spawn output drain thread")
+}
+
 /// Helper to start the mock daemon
 fn start_mockd(ctx: &mut TestContext, file_map: &str) {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -131,7 +229,7 @@ defaults {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
 
     // Give the mock daemon a brief moment to bind to the socket
     std::thread::sleep(Duration::from_millis(200));
@@ -289,7 +387,7 @@ fn start_fencer_with_dirs(
         .stderr(Stdio::piped());
 
     let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
+    ctx.target_daemon = Some(PipedChild::from_child(child));
 }
 
 /// Helper to start the pve-san-fenced daemon with the captured test data
@@ -800,7 +898,7 @@ fn test_integration_debug_log_mode() {
     let child = cmd
         .spawn()
         .expect("Failed to start pve-san-fenced with PVE_SAN_DEBUG");
-    ctx.target_daemon = Some(child);
+    ctx.target_daemon = Some(PipedChild::from_child(child));
 
     // Wait for the discovery run to happen and log
     std::thread::sleep(Duration::from_secs(2));
@@ -841,7 +939,7 @@ fn test_integration_hanging_multipathd() {
         .spawn()
         .expect("Failed to start mpath-mockd in hang mode");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
 
     std::thread::sleep(Duration::from_millis(200));
 
@@ -876,7 +974,7 @@ fn test_integration_hanging_multipathd() {
         .stderr(Stdio::piped());
 
     let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
+    ctx.target_daemon = Some(PipedChild::from_child(child));
 
     std::thread::sleep(Duration::from_secs(6));
 
@@ -927,7 +1025,7 @@ fn test_integration_unresponsive_multipathd_connection_timeout() {
         .spawn()
         .expect("Failed to start mpath-mockd in unresponsive mode");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
 
     std::thread::sleep(Duration::from_millis(200));
 
@@ -962,7 +1060,7 @@ fn test_integration_unresponsive_multipathd_connection_timeout() {
         .stderr(Stdio::piped());
 
     let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
+    ctx.target_daemon = Some(PipedChild::from_child(child));
 
     // Wait for at least one poll cycle to occur (1 second poll interval)
     // The connection should timeout after DEFAULT_CONNECT_TIMEOUT_MS (2000ms)
@@ -1038,7 +1136,7 @@ fn test_integration_unreachable_multipathd() {
         .stderr(Stdio::piped());
 
     let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
+    ctx.target_daemon = Some(PipedChild::from_child(child));
 
     // Wait for at least one poll cycle
     std::thread::sleep(Duration::from_secs(3));
@@ -1175,7 +1273,7 @@ fn test_integration_discovery_backoff() {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
     std::thread::sleep(Duration::from_millis(200));
 
     // Create a fake qemu-server as a FILE (not a directory) to make LocalFiles mode fail
@@ -1218,7 +1316,7 @@ fn test_integration_discovery_backoff() {
         .stderr(Stdio::piped());
 
     let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
+    ctx.target_daemon = Some(PipedChild::from_child(child));
 
     // Run for enough time to trigger multiple discovery failures and backoff
     std::thread::sleep(Duration::from_secs(10));
@@ -1473,7 +1571,7 @@ defaults {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
     std::thread::sleep(Duration::from_millis(200));
 
     // Start fencer daemon
@@ -1574,7 +1672,7 @@ defaults {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
     std::thread::sleep(Duration::from_millis(200));
 
     // Start fencer daemon
@@ -1651,7 +1749,7 @@ fn test_integration_discovery_timestamp_no_stale() {
         .stderr(Stdio::piped());
 
     let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
+    ctx.target_daemon = Some(PipedChild::from_child(child));
 
     // Wait for at least 3 discovery cycles (each cycle is 2s discovery_interval + execution time, so 6 seconds total)
     // where active LUNs list remains identical (healthy throughout)
@@ -1707,7 +1805,7 @@ defaults {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
     std::thread::sleep(Duration::from_millis(200));
 
     start_fencer(
@@ -1759,7 +1857,7 @@ fn test_integration_multipath_config_bad() {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
     std::thread::sleep(Duration::from_millis(200));
 
     start_fencer(
@@ -1833,7 +1931,7 @@ defaults {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
     std::thread::sleep(Duration::from_millis(200));
 
     start_fencer(
@@ -1885,7 +1983,7 @@ fn test_integration_multipath_config_bad2() {
         .spawn()
         .expect("Failed to start mpath-mockd");
 
-    ctx.mock_daemon = Some(child);
+    ctx.mock_daemon = Some(PipedChild::from_child(child));
     std::thread::sleep(Duration::from_millis(200));
 
     start_fencer(
@@ -2005,7 +2103,7 @@ fn test_integration_disappeared_paths_fencing() {
         .stderr(Stdio::piped());
 
     let target_daemon = cmd.spawn().expect("Failed to start fencer");
-    ctx.target_daemon = Some(target_daemon);
+    ctx.target_daemon = Some(PipedChild::from_child(target_daemon));
 
     // Helper to poll status file
     let wait_for_status = |predicate: fn(&str) -> bool, timeout: Duration| -> String {
@@ -2351,7 +2449,7 @@ defaults {
         .stderr(Stdio::null())
         .spawn()
         .expect("Failed to start mpath-mockd");
-    ctx.mock_daemon = Some(mockd);
+    ctx.mock_daemon = Some(PipedChild::from_child(mockd));
     std::thread::sleep(Duration::from_millis(200));
 
     // pvesh mock data: one running VM with a disk on the WWID-named map.
