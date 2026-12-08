@@ -17,6 +17,7 @@
 //!   and timestamps always produce the same actions.
 
 mod core;
+mod kills;
 mod map;
 mod trigger;
 mod types;

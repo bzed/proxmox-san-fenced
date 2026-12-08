@@ -54,6 +54,10 @@ pub(crate) enum MapPhase {
         dead_polls: u64,
         /// `now_ms` of the first poll where `queueing` stopped queueing I/O.
         off_since_ms: Option<u64>,
+        /// Whether the trigger already fired for this death episode. A
+        /// dead map whose kill found no protected VM must not warn again
+        /// every poll; the episode re-arms only through `Recovered`.
+        kill_fired: bool,
     },
     /// The driver was asked to kill the map's protected VMs; once the
     /// deadline passes with a VM not gone, the fencing escalates.
@@ -62,9 +66,7 @@ pub(crate) enum MapPhase {
         deadline_ms: u64,
     },
     /// Every killed VM is gone; the map stays dead until multipathd reports
-    /// an active path again. Constructed by the kill-completion path (Task
-    /// 6); the skeleton's maps never reach it, so the variant is allowed.
-    #[allow(dead_code)]
+    /// an active path again.
     Fenced,
     /// The map escalated to the SysRq reset instead of being fenced.
     Escalated,
@@ -107,6 +109,7 @@ pub(crate) fn next_phase(
                     since_ms: now_ms,
                     dead_polls: 1,
                     off_since_ms: off_start(map, now_ms),
+                    kill_fired: false,
                 }
             } else {
                 MapPhase::Healthy
@@ -117,6 +120,7 @@ pub(crate) fn next_phase(
             since_ms,
             dead_polls,
             off_since_ms,
+            kill_fired,
         } => {
             if !dead {
                 return (MapPhase::Healthy, TriggerEvent::Recovered);
@@ -126,20 +130,29 @@ pub(crate) fn next_phase(
                 Some(at) => Some(*at),
                 None => off_start(map, now_ms),
             };
-            let event = trigger_event(
-                *since_ms,
-                dead_polls,
-                off_since_ms,
-                now_ms,
-                map,
-                config,
-                opts,
-            );
+            // The event fires only for the first qualifying poll of the
+            // episode: the core moves the map on (Killing/Escalated), and
+            // the empty-kill case must not warn again every poll.
+            let event = if *kill_fired {
+                TriggerEvent::None
+            } else {
+                trigger_event(
+                    *since_ms,
+                    dead_polls,
+                    off_since_ms,
+                    now_ms,
+                    map,
+                    config,
+                    opts,
+                )
+            };
+            let kill_fired = *kill_fired || !matches!(event, TriggerEvent::None);
             (
                 MapPhase::Failing {
                     since_ms: *since_ms,
                     dead_polls,
                     off_since_ms,
+                    kill_fired,
                 },
                 event,
             )
