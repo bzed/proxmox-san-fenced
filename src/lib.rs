@@ -30,6 +30,7 @@ fn get_bin_path(name: &str) -> std::path::PathBuf {
 pub mod capture_replay;
 pub mod config;
 pub mod fencing;
+pub mod procops;
 pub mod status;
 
 pub use crate::capture_replay::{

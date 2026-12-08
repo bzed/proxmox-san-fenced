@@ -335,6 +335,7 @@ dependencies = [
  "libpve-san",
  "log",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",

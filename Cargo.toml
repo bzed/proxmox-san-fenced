@@ -17,6 +17,7 @@ env_logger = "0.10"
 clap = { workspace = true }
 tracing = { workspace = true }
 regex = "1.12.4"
+rustix = { workspace = true, features = ["std", "process", "fs"] }
 
 [workspace]
 members = ["libmultipath", "libpve-san", "tools/mpath-query", "tools/mpath-mockd", "tools/pve-san-query", "tools/pvesh-mock", "tools/pve-san-capture"]

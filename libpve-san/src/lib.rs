@@ -38,7 +38,7 @@ mod model;
 
 pub use model::{BlockDeviceInfo, SanStorageInfo, VmDisk, VmInfo};
 pub use protect::{lv_dm_name, Discovery, DiscoveryWarning, HostPaths, ProtectedVm};
-pub use qemu_pid::{read_qemu_process, QemuProcess};
+pub use qemu_pid::{proc_start_time, read_qemu_process, QemuProcess};
 pub use storage::{parse_storage_cfg, parse_storage_json, StorageDef, StorageKind};
 pub use sysfs::MpathDetector;
 

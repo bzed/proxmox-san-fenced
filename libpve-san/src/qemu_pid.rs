@@ -19,6 +19,9 @@
 //! You should have received a copy of the GNU Affero General Public License
 //! along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+use std::io;
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::protect::HostPaths;
@@ -69,6 +72,24 @@ pub fn read_qemu_process(paths: &HostPaths, vmid: u64) -> Result<QemuProcess, St
     Ok(QemuProcess { pid, start_time })
 }
 
+/// The process state character and the start time (clock ticks since boot)
+/// of the process `pid`, read from `<proc_root>/<pid>/stat`.
+///
+/// `Ok(None)` means the process does not exist (no `<proc_root>/<pid>`
+/// tree); any other read error is returned as `Err`. The state character and
+/// the start time identify the process instance: field 3 of the stat line is
+/// the state letter (`Z` marks a zombie), field 22 the start time.
+pub fn proc_start_time(proc_root: &Path, pid: u32) -> io::Result<Option<(u64, char)>> {
+    let stat = match std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")) {
+        Ok(stat) => stat,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    parse_stat(&stat)
+        .map(|(state, start_time)| Some((start_time, state)))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unparsable stat"))
+}
+
 /// Field 22 of a `/proc/<pid>/stat` line: the process start time in clock
 /// ticks since boot.
 ///
@@ -76,10 +97,24 @@ pub fn read_qemu_process(paths: &HostPaths, vmid: u64) -> Result<QemuProcess, St
 /// fields are counted after the last `)`; field 22 is the 20th whitespace
 /// separated token after the command name.
 fn parse_start_time(stat: &str) -> Option<u64> {
+    parse_stat(stat).map(|(_, start_time)| start_time)
+}
+
+/// The state character (field 3) and the start time (field 22) of a
+/// `/proc/<pid>/stat` line; `None` when the line is malformed.
+///
+/// The command name (field 2) may contain spaces and parentheses, so the
+/// fields are counted after the last `)`; the state is the first token
+/// after the command name and the start time the 20th.
+fn parse_stat(stat: &str) -> Option<(char, u64)> {
     let after_comm = stat.rfind(')').map(|pos| &stat[pos + 1..])?;
-    // Field 3 (the process state) is the first token after the command
-    // name, so field 22 is the 20th token.
-    after_comm.split_whitespace().nth(19)?.parse().ok()
+    let mut fields = after_comm.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    // Field 3 (the process state) is token 0 after the command name, so
+    // field 22 (the start time) is token 19; `next()` consumed token 0, so
+    // the start time is 18 more tokens ahead.
+    let start_time = fields.nth(18)?.parse().ok()?;
+    Some((state, start_time))
 }
 
 /// Whether the NUL-separated command line contains the consecutive
