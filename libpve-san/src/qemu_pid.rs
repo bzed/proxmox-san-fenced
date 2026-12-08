@@ -101,6 +101,7 @@ mod tests {
         HostPaths {
             sys_root: root.join("sys"),
             proc_root: root.join("proc"),
+            dev_root: root.join("dev"),
             qemu_pid_dir: root.join("pids"),
         }
     }

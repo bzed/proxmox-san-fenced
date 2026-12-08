@@ -2,9 +2,23 @@
 //!
 //! Decides which running VMs are protected by multipath: their disks are
 //! resolved through the PVE storage configuration (storage ID to volume
-//! group) and the device-mapper topology in sysfs, and each protected VM is
-//! bound to its QEMU process. Disks that cannot be protected (LVM-thin,
-//! non-LVM) produce [`DiscoveryWarning`]s instead.
+//! group, directory or device path) and the device-mapper topology in sysfs,
+//! and each protected VM is bound to its QEMU process. Disks that cannot be
+//! protected (LVM-thin, non-LVM) produce [`DiscoveryWarning`]s instead.
+//!
+//! A disk is resolved to the multipath maps whose device chain reaches it:
+//!
+//! - `<storage id>:<volume>` disks of a thick LVM storage resolve through
+//!   the volume group's device-mapper name;
+//! - `<storage id>:<volume>` disks of a `dir` storage resolve through the
+//!   mount source of the directory's longest-prefix mount point in the proc
+//!   mount table (see [`crate::mountinfo`]);
+//! - `/dev/mapper/<name>` and `/dev/disk/by-id/<name>` disks resolve through
+//!   the device-mapper device they name;
+//! - `zfs`/`zfspool` storages are NOT resolved: their pools cannot be
+//!   mapped to a multipath device from sysfs/proc alone (the pool's vdevs
+//!   are only known to the ZFS tools), so disks on them are never reported.
+//!   This is a documented limitation, not a silent miss.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -26,6 +40,7 @@ use std::path::{Path, PathBuf};
 
 use log::warn;
 
+use crate::mountinfo;
 use crate::qemu_pid::{read_qemu_process, QemuProcess};
 use crate::storage::StorageKind;
 use crate::sysfs;
@@ -34,16 +49,20 @@ use crate::{PveSanClient, PveSanResult, VmDisk};
 
 /// The host paths are read from during discovery.
 ///
-/// All three roots are plain paths so that tests can point discovery at a
-/// generated sysfs/proc tree instead of the real host.
+/// All four roots are plain paths so that tests can point discovery at a
+/// generated sysfs/proc/dev tree instead of the real host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPaths {
     /// Root of the sysfs tree; the device-mapper topology is read from
     /// `<sys_root>/block/dm-N/`.
     pub sys_root: PathBuf,
-    /// Root of the proc tree; QEMU process state is read from
+    /// Root of the proc tree; the mount table of the dir storages is read
+    /// from `<proc_root>/self/mountinfo` and the QEMU process state from
     /// `<proc_root>/<pid>/`.
     pub proc_root: PathBuf,
+    /// Root of the device tree; `/dev/disk/by-id/` symlinks are resolved
+    /// relative to `<dev_root>/`.
+    pub dev_root: PathBuf,
     /// Directory holding the QEMU PID files (`<vmid>.pid`).
     pub qemu_pid_dir: PathBuf,
 }
@@ -171,20 +190,64 @@ fn scan_dm_maps(sys_root: &Path, detector: &MpathDetector) -> HashMap<String, BT
     maps
 }
 
+/// The multipath maps backing a device source like `/dev/mapper/<name>`,
+/// `/dev/dm-<n>` or a bare device-mapper name.
+fn dm_maps_for_source(
+    source: &str,
+    dm_maps: &HashMap<String, BTreeSet<String>>,
+) -> BTreeSet<String> {
+    let Some(device) = source.strip_prefix("/dev/") else {
+        return BTreeSet::new();
+    };
+    let device = device.strip_prefix("mapper/").unwrap_or(device);
+    dm_maps.get(device).cloned().unwrap_or_default()
+}
+
+/// The multipath maps backing the filesystem a `dir` storage lives on.
+///
+/// The directory is resolved through the mount source of its longest-prefix
+/// mount point in the proc mount table; a source that names no device-mapper
+/// device (plain partitions, network filesystems, `tmpfs`, ...) resolves to
+/// no maps.
+fn dir_storage_maps(
+    path: &str,
+    host_paths: &HostPaths,
+    dm_maps: &HashMap<String, BTreeSet<String>>,
+) -> BTreeSet<String> {
+    if path.is_empty() {
+        return BTreeSet::new();
+    }
+    mountinfo::mount_source_for(path, &host_paths.proc_root)
+        .and_then(|source| {
+            let maps = dm_maps_for_source(&source, dm_maps);
+            if maps.is_empty() {
+                None
+            } else {
+                Some(maps)
+            }
+        })
+        .unwrap_or_default()
+}
+
 /// Resolves one disk of a VM: `storage` is the disk spec
-/// (`<storage id>:<volume>` or a device path), `metadata` the disk metadata
-/// from the VM config. Returns the multipath maps backing the disk (empty
-/// unless the disk is a thick LVM volume on a map) and the issue to report.
+/// (`<storage id>:<volume>`, `/dev/mapper/<name>`, `/dev/disk/by-id/<name>`
+/// or a device path), `metadata` the disk metadata from the VM config.
+/// Returns the multipath maps backing the disk (empty unless the disk is a
+/// thick LVM volume on a map) and the issue to report.
 fn resolve_disk(
     storage: &str,
     metadata: Option<&HashMap<String, String>>,
     storages: &HashMap<String, StorageKind>,
     dm_maps: &HashMap<String, BTreeSet<String>>,
+    host_paths: &HostPaths,
 ) -> (BTreeSet<String>, Option<DiskIssue>) {
-    // CD-ROMs and pseudo disks are never protected.
-    match metadata.and_then(|m| m.get("media")).map(String::as_str) {
-        Some("cdrom") | Some("none") => return (BTreeSet::new(), None),
-        _ => {}
+    // CD-ROMs and pseudo disks are never protected; only disks without a
+    // media entry are resolved by their storage id or device path below.
+    let is_pseudo_disk = metadata
+        .and_then(|m| m.get("media"))
+        .is_some_and(|media| media == "cdrom" || media == "none");
+    if is_pseudo_disk {
+        return (BTreeSet::new(), None);
     }
 
     if let Some((storage_id, volume)) = storage.split_once(':') {
@@ -208,9 +271,25 @@ fn resolve_disk(
                     )
                 }
             }
-            // Other storage types carry no path or pool information in the
-            // parsed configuration, so they cannot be resolved here.
-            _ => (BTreeSet::new(), None),
+            Some(StorageKind::Dir { path }) => {
+                let maps = dir_storage_maps(path, host_paths, dm_maps);
+                if maps.is_empty() {
+                    (BTreeSet::new(), None)
+                } else {
+                    (
+                        BTreeSet::new(),
+                        Some(DiskIssue::Other {
+                            detail: maps.iter().cloned().collect::<Vec<_>>().join(" / "),
+                        }),
+                    )
+                }
+            }
+            // ZFS pools and other storage types cannot be resolved to a
+            // device-mapper device from sysfs/proc alone (see the module
+            // documentation); they are never reported.
+            Some(StorageKind::Zfs { .. }) => (BTreeSet::new(), None),
+            Some(StorageKind::Other(_)) => (BTreeSet::new(), None),
+            None => (BTreeSet::new(), None),
         }
     } else if let Some(map_name) = storage.strip_prefix("/dev/mapper/") {
         match dm_maps.get(map_name) {
@@ -222,6 +301,29 @@ fn resolve_disk(
             ),
             None => (BTreeSet::new(), None),
         }
+    } else if let Some(name) = storage.strip_prefix("/dev/disk/by-id/") {
+        // Resolve the symlink under the configurable device root: its
+        // target names the device-mapper device whose chain reaches the
+        // multipath maps (e.g. `dm-3` or a mapped name).
+        let target = host_paths.dev_root.join("disk").join("by-id").join(name);
+        match std::fs::read_link(&target) {
+            Ok(link) => match link
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+            {
+                Some(device) => match dm_maps.get(&device) {
+                    Some(maps) => (
+                        BTreeSet::new(),
+                        Some(DiskIssue::Other {
+                            detail: maps.iter().cloned().collect::<Vec<_>>().join(" / "),
+                        }),
+                    ),
+                    None => (BTreeSet::new(), None),
+                },
+                None => (BTreeSet::new(), None),
+            },
+            Err(_) => (BTreeSet::new(), None),
+        }
     } else {
         (BTreeSet::new(), None)
     }
@@ -229,7 +331,7 @@ fn resolve_disk(
 
 impl PveSanClient {
     /// Resolves the disks of every running VM against the storage
-    /// configuration and the device-mapper topology of `sys_root`.
+    /// configuration and the device-mapper topology of `paths.sys_root`.
     ///
     /// Returns the resolved VMs, the multipath maps in use per VM (only for
     /// VMs with at least one resolved map) and the warnings about disks that
@@ -237,7 +339,7 @@ impl PveSanClient {
     pub(crate) async fn resolve_running_vms(
         &self,
         detector: &MpathDetector,
-        sys_root: &Path,
+        paths: &HostPaths,
     ) -> PveSanResult<(
         Vec<ResolvedVm>,
         HashMap<String, Vec<String>>,
@@ -249,7 +351,7 @@ impl PveSanClient {
             .into_iter()
             .map(|def| (def.id, def.kind))
             .collect();
-        let dm_maps = scan_dm_maps(sys_root, detector);
+        let dm_maps = scan_dm_maps(&paths.sys_root, detector);
 
         let mut vms = Vec::new();
         let mut multipath_devices: HashMap<String, Vec<String>> = HashMap::new();
@@ -271,8 +373,13 @@ impl PveSanClient {
 
             let mut maps = BTreeSet::new();
             for disk in &mut disks {
-                let (disk_maps, issue) =
-                    resolve_disk(&disk.storage, disk.metadata.as_ref(), &storages, &dm_maps);
+                let (disk_maps, issue) = resolve_disk(
+                    &disk.storage,
+                    disk.metadata.as_ref(),
+                    &storages,
+                    &dm_maps,
+                    paths,
+                );
                 if !disk_maps.is_empty() {
                     let mut mpath_list: Vec<String> = disk_maps.into_iter().collect();
                     mpath_list.sort();
@@ -332,7 +439,7 @@ impl PveSanClient {
         detector: &MpathDetector,
         paths: &HostPaths,
     ) -> PveSanResult<Discovery> {
-        let (vms, _, warnings) = self.resolve_running_vms(detector, &paths.sys_root).await?;
+        let (vms, _, warnings) = self.resolve_running_vms(detector, paths).await?;
 
         let mut protected_vms = Vec::new();
         let mut warnings = warnings;

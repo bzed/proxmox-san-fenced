@@ -165,6 +165,47 @@ fn write_dm_sysfs(sys_root: &std::path::Path, devices: &[(&str, &str, Option<&st
     }
 }
 
+/// Writes a proc mount table at `<proc_root>/self/mountinfo` with the given
+/// `<mount id> <parent id> <maj:min> <root> <mount point> <opts> ... - <fstype>
+/// <source> <super opts>` lines.
+fn write_mountinfo(proc_root: &std::path::Path, lines: &[&str]) {
+    std::fs::create_dir_all(proc_root.join("self")).unwrap();
+    std::fs::write(proc_root.join("self").join("mountinfo"), lines.join("\n")).unwrap();
+}
+
+/// Writes a `/dev/disk/by-id/<name>` symlink under `dev_root` pointing at
+/// `target`, the device the by-id name stands for.
+fn write_by_id_symlink(dev_root: &std::path::Path, name: &str, target: &str) {
+    let dir = dev_root.join("disk").join("by-id");
+    std::fs::create_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_file(dir.join(name));
+    std::os::unix::fs::symlink(target, dir.join(name)).unwrap();
+}
+
+/// Writes a fake `<proc_root>/<pid>` tree (stat and cmdline) so that the
+/// QEMU process check of a discovery reads the generated process state
+/// instead of the real /proc of the test host. The command line carries the
+/// given consecutive arguments; the start time is a fixed placeholder.
+fn write_proc_tree(proc_root: &std::path::Path, pid: u32, args: &[&str]) {
+    let dir = proc_root.join(pid.to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    // Field 22 of the stat line is the process start time in clock ticks
+    // since boot; the command name may contain spaces and parentheses, so
+    // the fields are counted after the last ')'.
+    let mut stat = format!("{pid} (qemu-system-x86_64) S");
+    for _ in 4..22 {
+        stat.push_str(" 0");
+    }
+    stat.push_str(" 424242 0 0 0 0 0 0 0 0 0 0 0 0\n");
+    std::fs::write(dir.join("stat"), stat).unwrap();
+    let mut cmdline = Vec::new();
+    for arg in args {
+        cmdline.extend_from_slice(arg.as_bytes());
+        cmdline.push(0);
+    }
+    std::fs::write(dir.join("cmdline"), cmdline).unwrap();
+}
+
 /// A dummy process whose command line carries `-id <vmid>`, mimicking the
 /// QEMU process of that VM. It is killed and reaped when dropped, also when
 /// the test fails.
@@ -198,16 +239,30 @@ impl Drop for DummyProcess {
     }
 }
 
+/// The generated directories of a discovery test: the pvesh data directory
+/// (with the storage-lab fixture as its storage configuration), the sysfs
+/// root, the proc root (with the mount table), the device root (with the
+/// `/dev/disk/by-id` symlinks) and the QEMU PID directory.
+struct DiscoveryFixture {
+    data_dir: PathBuf,
+    sys_root: PathBuf,
+    proc_root: PathBuf,
+    dev_root: PathBuf,
+    pid_dir: PathBuf,
+}
+
 /// Creates an isolated fixture for the discovery tests: a pvesh data
 /// directory with the storage-lab fixture as its storage configuration, a
-/// generated sysfs root and a QEMU PID directory. Returns the three roots.
-fn discovery_fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+/// generated sysfs root, a generated proc root and a generated device root.
+fn discovery_fixture(name: &str) -> DiscoveryFixture {
     let root = workspace_root()
         .join("target")
         .join(format!("discovery-{name}"));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("pvesh/get_nodes/config")).unwrap();
     std::fs::create_dir_all(root.join("sys/block")).unwrap();
+    std::fs::create_dir_all(root.join("proc/self")).unwrap();
+    std::fs::create_dir_all(root.join("dev/disk/by-id")).unwrap();
     std::fs::create_dir_all(root.join("pids")).unwrap();
 
     // Mirror the storage-lab fixture: `san-storage-01` is an LVM storage
@@ -225,25 +280,28 @@ fn discovery_fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     )
     .unwrap();
 
-    (root.join("pvesh"), root.join("sys"), root.join("pids"))
+    DiscoveryFixture {
+        data_dir: root.join("pvesh"),
+        sys_root: root.join("sys"),
+        proc_root: root.join("proc"),
+        dev_root: root.join("dev"),
+        pid_dir: root.join("pids"),
+    }
 }
 
-/// Runs a discovery against the given fixture directories.
-fn run_discovery(
-    data_dir: &std::path::Path,
-    sys_root: &std::path::Path,
-    pid_dir: &std::path::Path,
-) -> Discovery {
+/// Runs a discovery against the given fixture.
+fn run_discovery(fixture: &DiscoveryFixture) -> Discovery {
     let _lock = ENV_LOCK.lock().unwrap();
     let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR", "PVE_SAN_SYS_PATH"]);
-    env::set_var("PVE_SAN_TEST_DATA_DIR", data_dir);
+    env::set_var("PVE_SAN_TEST_DATA_DIR", &fixture.data_dir);
 
     let client =
         PveSanClient::with_node_and_pvesh("pve001", pvesh_mock_path().to_str().unwrap()).unwrap();
     let paths = HostPaths {
-        sys_root: sys_root.to_path_buf(),
-        proc_root: PathBuf::from("/proc"),
-        qemu_pid_dir: pid_dir.to_path_buf(),
+        sys_root: fixture.sys_root.clone(),
+        proc_root: fixture.proc_root.clone(),
+        dev_root: fixture.dev_root.clone(),
+        qemu_pid_dir: fixture.pid_dir.clone(),
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -825,11 +883,11 @@ fn storage_id_differs_from_vg_name() {
     // The VM config references the storage by its ID (`san-storage-01`);
     // the actual LVM volume group is `vg-san-01`, so resolution must go
     // through the storage configuration, and the cdrom disk must be skipped.
-    let (data_dir, sys_root, pid_dir) = discovery_fixture("storage_id_differs");
+    let fixture = discovery_fixture("storage_id_differs");
 
     // dm-1 is the LVM volume of the VM, stacked on the multipath map dm-0.
     write_dm_sysfs(
-        &sys_root,
+        &fixture.sys_root,
         &[
             (
                 "dm-0",
@@ -842,20 +900,27 @@ fn storage_id_differs_from_vg_name() {
     );
 
     std::fs::write(
-        data_dir.join("get_nodes/pve001_qemu.json"),
+        fixture.data_dir.join("get_nodes/pve001_qemu.json"),
         r#"[{"name":"test-vm","status":"running","vmid":100}]"#,
     )
     .unwrap();
     std::fs::write(
-        data_dir.join("get_nodes/config/100.json"),
+        fixture.data_dir.join("get_nodes/config/100.json"),
         r#"{"name":"test-vm","scsi0":"san-storage-01:lv-0001,size=3G","ide2":"local:iso/x.iso,media=cdrom"}"#,
     )
     .unwrap();
 
     let dummy = DummyProcess::spawn(100);
-    std::fs::write(pid_dir.join("100.pid"), format!("{}\n", dummy.pid())).unwrap();
+    std::fs::write(
+        fixture.pid_dir.join("100.pid"),
+        format!("{}\n", dummy.pid()),
+    )
+    .unwrap();
+    // The discovery reads the process state of the fixture, not the real
+    // /proc of the test host.
+    write_proc_tree(&fixture.proc_root, dummy.pid(), &["-id", "100"]);
 
-    let discovery = run_discovery(&data_dir, &sys_root, &pid_dir);
+    let discovery = run_discovery(&fixture);
 
     assert!(
         discovery.warnings.is_empty(),
@@ -877,10 +942,10 @@ fn storage_id_differs_from_vg_name() {
 fn thin_on_multipath_is_warned() {
     // An LVM-thin disk whose device chain reaches a multipath map is
     // reported but never protected.
-    let (data_dir, sys_root, pid_dir) = discovery_fixture("thin_on_multipath");
+    let fixture = discovery_fixture("thin_on_multipath");
 
     write_dm_sysfs(
-        &sys_root,
+        &fixture.sys_root,
         &[
             (
                 "dm-0",
@@ -893,17 +958,17 @@ fn thin_on_multipath_is_warned() {
     );
 
     std::fs::write(
-        data_dir.join("get_nodes/pve001_qemu.json"),
+        fixture.data_dir.join("get_nodes/pve001_qemu.json"),
         r#"[{"name":"test-vm","status":"running","vmid":101}]"#,
     )
     .unwrap();
     std::fs::write(
-        data_dir.join("get_nodes/config/101.json"),
+        fixture.data_dir.join("get_nodes/config/101.json"),
         r#"{"name":"test-vm","scsi0":"local-lvm:vm-101-disk-0,size=10G","ide2":"local:iso/x.iso,media=cdrom"}"#,
     )
     .unwrap();
 
-    let discovery = run_discovery(&data_dir, &sys_root, &pid_dir);
+    let discovery = run_discovery(&fixture);
 
     assert!(
         discovery.vms.is_empty(),
@@ -923,10 +988,10 @@ fn thin_on_multipath_is_warned() {
 fn raw_mapper_disk_is_warned() {
     // A disk that references a device-mapper device directly is reported,
     // but only LVM volumes are protected.
-    let (data_dir, sys_root, pid_dir) = discovery_fixture("raw_mapper_disk");
+    let fixture = discovery_fixture("raw_mapper_disk");
 
     write_dm_sysfs(
-        &sys_root,
+        &fixture.sys_root,
         &[(
             "dm-0",
             "mpatha",
@@ -936,17 +1001,17 @@ fn raw_mapper_disk_is_warned() {
     );
 
     std::fs::write(
-        data_dir.join("get_nodes/pve001_qemu.json"),
+        fixture.data_dir.join("get_nodes/pve001_qemu.json"),
         r#"[{"name":"test-vm","status":"running","vmid":102}]"#,
     )
     .unwrap();
     std::fs::write(
-        data_dir.join("get_nodes/config/102.json"),
+        fixture.data_dir.join("get_nodes/config/102.json"),
         r#"{"name":"test-vm","scsi0":"/dev/mapper/mpatha,size=10G"}"#,
     )
     .unwrap();
 
-    let discovery = run_discovery(&data_dir, &sys_root, &pid_dir);
+    let discovery = run_discovery(&fixture);
 
     assert!(
         discovery.vms.is_empty(),
@@ -963,13 +1028,118 @@ fn raw_mapper_disk_is_warned() {
 }
 
 #[test]
+fn by_id_disk_is_warned() {
+    // A disk that is referenced through the `/dev/disk/by-id/` symlink tree
+    // whose target sits on a multipath map is reported, but not protected.
+    // The symlink is resolved relative to the generated device root, so the
+    // resolution does not touch the real /dev.
+    let fixture = discovery_fixture("by_id_disk");
+
+    write_dm_sysfs(
+        &fixture.sys_root,
+        &[(
+            "dm-0",
+            "mpatha",
+            Some("mpath-360000000000000000000000000000001"),
+            &[],
+        )],
+    );
+    // The by-id name of the multipath map points at its dm device.
+    write_by_id_symlink(
+        &fixture.dev_root,
+        "wwid-360000000000000000000000000000001",
+        "../../dm-0",
+    );
+
+    std::fs::write(
+        fixture.data_dir.join("get_nodes/pve001_qemu.json"),
+        r#"[{"name":"test-vm","status":"running","vmid":105}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.data_dir.join("get_nodes/config/105.json"),
+        r#"{"name":"test-vm","scsi0":"/dev/disk/by-id/wwid-360000000000000000000000000000001,size=10G"}"#,
+    )
+    .unwrap();
+
+    let discovery = run_discovery(&fixture);
+
+    assert!(
+        discovery.vms.is_empty(),
+        "by-id disks must not be protected"
+    );
+    assert_eq!(
+        discovery.warnings,
+        vec![DiscoveryWarning::OtherOnMultipath {
+            vmid: 105,
+            disk: "scsi0".to_string(),
+            detail: "mpatha".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn dir_storage_on_multipath_is_warned() {
+    // A disk on a `dir` storage whose file system is mounted from a
+    // multipath map is reported, but not protected. The mount table is the
+    // generated one of the fixture, so the resolution does not depend on
+    // the mounts of the test host.
+    let fixture = discovery_fixture("dir_storage");
+
+    write_dm_sysfs(
+        &fixture.sys_root,
+        &[(
+            "dm-0",
+            "mpatha",
+            Some("mpath-360000000000000000000000000000001"),
+            &[],
+        )],
+    );
+    // The `local` dir storage lives at /var/lib/vz (see the storage-lab
+    // fixture); its mount source is the multipath map.
+    write_mountinfo(
+        &fixture.proc_root,
+        &[
+            "21 1 0:21 / / rw - ext4 /dev/mapper/mpatha rw",
+            "26 21 98:1 /var/lib/vz /var/lib/vz rw - ext4 /dev/mapper/mpatha rw",
+        ],
+    );
+
+    std::fs::write(
+        fixture.data_dir.join("get_nodes/pve001_qemu.json"),
+        r#"[{"name":"test-vm","status":"running","vmid":106}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.data_dir.join("get_nodes/config/106.json"),
+        r#"{"name":"test-vm","scsi0":"local:vm-106-disk-0,size=10G"}"#,
+    )
+    .unwrap();
+
+    let discovery = run_discovery(&fixture);
+
+    assert!(
+        discovery.vms.is_empty(),
+        "dir storages on multipath must not be protected"
+    );
+    assert_eq!(
+        discovery.warnings,
+        vec![DiscoveryWarning::OtherOnMultipath {
+            vmid: 106,
+            disk: "scsi0".to_string(),
+            detail: "mpatha".to_string(),
+        }]
+    );
+}
+
+#[test]
 fn pid_with_wrong_cmdline_is_not_protected() {
     // The PID file points at a process that is not the QEMU process of the
     // VM (stale PID or unrelated process): the VM is not protected.
-    let (data_dir, sys_root, pid_dir) = discovery_fixture("pid_wrong_cmdline");
+    let fixture = discovery_fixture("pid_wrong_cmdline");
 
     write_dm_sysfs(
-        &sys_root,
+        &fixture.sys_root,
         &[
             (
                 "dm-0",
@@ -982,21 +1152,30 @@ fn pid_with_wrong_cmdline_is_not_protected() {
     );
 
     std::fs::write(
-        data_dir.join("get_nodes/pve001_qemu.json"),
+        fixture.data_dir.join("get_nodes/pve001_qemu.json"),
         r#"[{"name":"test-vm","status":"running","vmid":103}]"#,
     )
     .unwrap();
     std::fs::write(
-        data_dir.join("get_nodes/config/103.json"),
+        fixture.data_dir.join("get_nodes/config/103.json"),
         r#"{"name":"test-vm","scsi0":"san-storage-01:lv-0002,size=5G"}"#,
     )
     .unwrap();
 
     // A process whose command line names a different VM.
     let dummy = DummyProcess::spawn(999);
-    std::fs::write(pid_dir.join("103.pid"), format!("{}\n", dummy.pid())).unwrap();
+    std::fs::write(
+        fixture.pid_dir.join("103.pid"),
+        format!("{}\n", dummy.pid()),
+    )
+    .unwrap();
+    write_proc_tree(
+        &fixture.proc_root,
+        dummy.pid(),
+        &["sh", "-c", "sleep 600; :", "-id", "999"],
+    );
 
-    let discovery = run_discovery(&data_dir, &sys_root, &pid_dir);
+    let discovery = run_discovery(&fixture);
 
     assert!(
         discovery.vms.is_empty(),
@@ -1015,10 +1194,10 @@ fn pid_with_wrong_cmdline_is_not_protected() {
 fn missing_pid_file_is_not_protected() {
     // No PID file at all: the QEMU process of the VM is unknown, so the VM
     // is not protected.
-    let (data_dir, sys_root, pid_dir) = discovery_fixture("missing_pid_file");
+    let fixture = discovery_fixture("missing_pid_file");
 
     write_dm_sysfs(
-        &sys_root,
+        &fixture.sys_root,
         &[
             (
                 "dm-0",
@@ -1031,17 +1210,17 @@ fn missing_pid_file_is_not_protected() {
     );
 
     std::fs::write(
-        data_dir.join("get_nodes/pve001_qemu.json"),
+        fixture.data_dir.join("get_nodes/pve001_qemu.json"),
         r#"[{"name":"test-vm","status":"running","vmid":104}]"#,
     )
     .unwrap();
     std::fs::write(
-        data_dir.join("get_nodes/config/104.json"),
+        fixture.data_dir.join("get_nodes/config/104.json"),
         r#"{"name":"test-vm","scsi0":"san-storage-01:lv-0003,size=5G"}"#,
     )
     .unwrap();
 
-    let discovery = run_discovery(&data_dir, &sys_root, &pid_dir);
+    let discovery = run_discovery(&fixture);
 
     assert!(
         discovery.vms.is_empty(),

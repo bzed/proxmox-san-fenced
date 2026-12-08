@@ -40,6 +40,14 @@ Why the VM is not protected, e.g.\&
 .BR lvm-thin " on multipath"
 (the disk lives on an LVM-thin pool), a non-LVM disk on multipath, or a
 missing QEMU process. Null when the VM is protected.
+.PP
+Disks on a
+.B zfs
+or
+.B zfspool
+storage are not resolved to a multipath map: the pool's virtual devices are
+only known to the ZFS tools, not to sysfs or the proc mount table, so a VM
+whose disks all live on such a storage is never reported as protected.
 .SH OPTIONS
 .TP
 .BI \-n ", " \-\-node " name"

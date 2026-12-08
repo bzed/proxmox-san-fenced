@@ -32,6 +32,8 @@ mod qemu_pid;
 mod storage;
 pub(crate) mod sysfs;
 
+mod mountinfo;
+
 mod model;
 
 pub use model::{BlockDeviceInfo, SanStorageInfo, VmDisk, VmInfo};
@@ -253,8 +255,17 @@ impl PveSanClient {
         let node = self.config.node.clone();
         let sys_root =
             PathBuf::from(std::env::var("PVE_SAN_SYS_PATH").unwrap_or_else(|_| "/sys".to_string()));
-        let (vms, multipath_devices, _warnings) =
-            self.resolve_running_vms(mpath_detector, &sys_root).await?;
+        // The host is read through the standard roots; tests point the
+        // sysfs root at a captured tree with PVE_SAN_SYS_PATH.
+        let host_paths = protect::HostPaths {
+            sys_root,
+            proc_root: PathBuf::from("/proc"),
+            dev_root: PathBuf::from("/dev"),
+            qemu_pid_dir: PathBuf::from("/var/run/qemu-server"),
+        };
+        let (vms, multipath_devices, _warnings) = self
+            .resolve_running_vms(mpath_detector, &host_paths)
+            .await?;
 
         let block_devices = self.get_block_devices().await?;
 

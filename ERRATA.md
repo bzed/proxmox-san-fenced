@@ -84,6 +84,13 @@ copy of a storage configuration in `test-data/`.
   the captured data (the `start_fencer` helper, the manual spawn sites and
   `run_pve_san_query`).
 
+- ZFS storage cannot be resolved to a multipath map from sysfs/proc alone (the
+  pool's virtual devices are only known to the ZFS tools), so no captured data
+  exercises ZFS disk resolution. The parser test `zfs_storage_keeps_pool`
+  (`libpve-san/src/storage.rs`) covers ZFS parsing; the limitation is
+  documented in the `protect` module documentation and in the `pve-san-query`
+  man page.
+
 The generated-data tests (`test_wwid_named_map_detection`,
 `test_integration_disappeared_paths_fencing`,
 `test_integration_wwid_named_maps_fencing`,

@@ -4,6 +4,11 @@
 //! (`<storage id>:<volume>`) to the storage type and its properties. It is
 //! read from `pvesh get /storage --output-format json` in pvesh mode and
 //! from `/etc/pve/storage.cfg` in local file mode.
+//!
+//! The parsers are lenient about missing properties: a `dir` storage without
+//! a `path` and a `zfs`/`zfspool` storage without a `pool` parse into the
+//! respective [`StorageKind`] with an empty payload; the protection
+//! resolution skips storages it cannot resolve.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -18,6 +23,14 @@ pub enum StorageKind {
     Lvm { vgname: String },
     /// An LVM thin pool (`type: lvmthin`); reported, never killed.
     LvmThin { vgname: String, thinpool: String },
+    /// A directory storage (`type: dir`); the path is the directory on the
+    /// node whose filesystem the disks live on. Empty when the configuration
+    /// carries no path, in which case the storage cannot be resolved.
+    Dir { path: String },
+    /// A ZFS pool storage (`type: zfs` or `type: zfspool`); the pool name.
+    /// The pool cannot be resolved to a multipath map from sysfs/proc alone
+    /// (see the `protect` module documentation).
+    Zfs { pool: String },
     /// Any other storage type; the payload is the type name.
     Other(String),
 }
@@ -34,7 +47,8 @@ pub struct StorageDef {
 /// Parses the JSON output of `pvesh get /storage --output-format json`.
 ///
 /// The output is an array of objects with the keys `storage` (the ID),
-/// `type`, and — for LVM storages — `vgname` and `thinpool`.
+/// `type`, and — for LVM storages — `vgname` and `thinpool`; a `dir`
+/// storage carries its `path`, a ZFS storage its `pool`.
 pub fn parse_storage_json(json: &str) -> PveSanResult<Vec<StorageDef>> {
     let value: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| PveSanError::StorageConfigError(format!("invalid JSON: {e}")))?;
@@ -56,9 +70,13 @@ pub fn parse_storage_json(json: &str) -> PveSanResult<Vec<StorageDef>> {
             .ok_or_else(|| {
                 PveSanError::StorageConfigError(format!("storage '{id}' without 'type'"))
             })?;
-        let vgname = entry.get("vgname").and_then(serde_json::Value::as_str);
-        let thinpool = entry.get("thinpool").and_then(serde_json::Value::as_str);
-        defs.push(build_storage_def(id, type_name, vgname, thinpool)?);
+        let props: HashMap<String, String> = entry
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| value.as_str().map(|value| (key.clone(), value.to_string())))
+            .collect();
+        defs.push(build_storage_def(id, type_name, &props)?);
     }
     Ok(defs)
 }
@@ -103,46 +121,47 @@ pub fn parse_storage_cfg(text: &str) -> PveSanResult<Vec<StorageDef>> {
 
     sections
         .into_iter()
-        .map(|(type_name, id, props)| {
-            build_storage_def(
-                &id,
-                &type_name,
-                props.get("vgname").map(String::as_str),
-                props.get("thinpool").map(String::as_str),
-            )
-        })
+        .map(|(type_name, id, props)| build_storage_def(&id, &type_name, &props))
         .collect()
 }
 
 fn build_storage_def(
     id: &str,
     type_name: &str,
-    vgname: Option<&str>,
-    thinpool: Option<&str>,
+    props: &HashMap<String, String>,
 ) -> PveSanResult<StorageDef> {
     let kind = match type_name {
         "lvm" => StorageKind::Lvm {
-            vgname: vgname
+            vgname: props
+                .get("vgname")
                 .ok_or_else(|| {
                     PveSanError::StorageConfigError(format!("LVM storage '{id}' without 'vgname'"))
                 })?
-                .to_string(),
+                .clone(),
         },
         "lvmthin" => StorageKind::LvmThin {
-            vgname: vgname
+            vgname: props
+                .get("vgname")
                 .ok_or_else(|| {
                     PveSanError::StorageConfigError(format!(
                         "LVM-thin storage '{id}' without 'vgname'"
                     ))
                 })?
-                .to_string(),
-            thinpool: thinpool
+                .clone(),
+            thinpool: props
+                .get("thinpool")
                 .ok_or_else(|| {
                     PveSanError::StorageConfigError(format!(
                         "LVM-thin storage '{id}' without 'thinpool'"
                     ))
                 })?
-                .to_string(),
+                .clone(),
+        },
+        "dir" => StorageKind::Dir {
+            path: props.get("path").cloned().unwrap_or_default(),
+        },
+        "zfs" | "zfspool" => StorageKind::Zfs {
+            pool: props.get("pool").cloned().unwrap_or_default(),
         },
         other => StorageKind::Other(other.to_string()),
     };
@@ -170,7 +189,9 @@ mod tests {
         vec![
             StorageDef {
                 id: "local".to_string(),
-                kind: StorageKind::Other("dir".to_string()),
+                kind: StorageKind::Dir {
+                    path: "/var/lib/vz".to_string(),
+                },
             },
             StorageDef {
                 id: "local-lvm".to_string(),
@@ -198,6 +219,62 @@ mod tests {
     fn parses_storage_cfg() {
         let defs = parse_storage_cfg(&fixture("storage-lab.cfg")).unwrap();
         assert_eq!(defs, expected_defs());
+    }
+
+    #[test]
+    fn dir_storage_without_path_is_lenient() {
+        // A dir storage whose configuration carries no path still parses;
+        // the resolution skips it.
+        let json = r#"[{"storage": "nas", "type": "dir"}]"#;
+        let defs = parse_storage_json(json).unwrap();
+        assert_eq!(
+            defs,
+            vec![StorageDef {
+                id: "nas".to_string(),
+                kind: StorageKind::Dir {
+                    path: String::new(),
+                },
+            }]
+        );
+
+        let cfg = "dir: nas\n\tcontent images\n";
+        let defs = parse_storage_cfg(cfg).unwrap();
+        assert_eq!(
+            defs,
+            vec![StorageDef {
+                id: "nas".to_string(),
+                kind: StorageKind::Dir {
+                    path: String::new(),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn zfs_storage_keeps_pool() {
+        let json = r#"[{"storage": "zfs-pool-01", "type": "zfs", "pool": "tank"}]"#;
+        let defs = parse_storage_json(json).unwrap();
+        assert_eq!(
+            defs,
+            vec![StorageDef {
+                id: "zfs-pool-01".to_string(),
+                kind: StorageKind::Zfs {
+                    pool: "tank".to_string(),
+                },
+            }]
+        );
+
+        let cfg = "zfs: zfs-pool-01\n\tpool tank\n\tcontent images\n";
+        let defs = parse_storage_cfg(cfg).unwrap();
+        assert_eq!(
+            defs,
+            vec![StorageDef {
+                id: "zfs-pool-01".to_string(),
+                kind: StorageKind::Zfs {
+                    pool: "tank".to_string(),
+                },
+            }]
+        );
     }
 
     #[test]

@@ -108,6 +108,7 @@ fn main() {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from("/sys")),
         proc_root: std::path::PathBuf::from("/proc"),
+        dev_root: std::path::PathBuf::from("/dev"),
         qemu_pid_dir: std::path::PathBuf::from("/var/run/qemu-server"),
     };
 
