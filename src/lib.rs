@@ -11,7 +11,6 @@
 //! (at your option) any later version.
 
 use log::{debug, error, info, warn};
-use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::time::Duration;
@@ -29,82 +28,13 @@ fn get_bin_path(name: &str) -> std::path::PathBuf {
 }
 
 pub mod config;
+pub mod fencing;
 pub mod status;
 
-/// Returns `true` if the given multipath map is part of the active LUN set.
-///
-/// Active LUNs are stored as map names or UUIDs; multiple multipath devices
-/// of a single VM are stored as a `+`-joined group.
-pub(crate) fn map_matches_active_lun(map: &MultipathMap, lun: &str) -> bool {
-    if lun.contains('+') {
-        lun.split('+')
-            .any(|part| part == map.name || part == map.uuid)
-    } else {
-        lun == map.name || lun == map.uuid
-    }
-}
-
-#[derive(Deserialize, Debug)]
-pub struct MultipathOutput {
-    pub(crate) major_version: Option<u32>,
-    pub(crate) minor_version: Option<u32>,
-    pub(crate) maps: Option<Vec<MultipathMap>>,
-}
-
-pub fn parse_multipathd_response(response_json: &str) -> Option<Vec<MultipathMap>> {
-    // The multipathd transport in libmultipath never delivers more than
-    // MAX_REPLY_LEN bytes, so the same value is the natural default here. The
-    // env var exists as an override for tests and unusual setups.
-    let max_size = env::var("PVE_SAN_MAX_RESPONSE_SIZE")
-        .ok()
-        .and_then(|val| val.parse::<usize>().ok())
-        .unwrap_or(libmultipath::MAX_REPLY_LEN);
-
-    if response_json.len() > max_size {
-        warn!("Rejected multipathd response: size exceeds limit of {max_size} bytes");
-        return None;
-    }
-
-    match serde_json::from_str::<MultipathOutput>(response_json) {
-        Ok(out) => {
-            if let (Some(major), Some(minor)) = (out.major_version, out.minor_version) {
-                if major != 0 {
-                    warn!("Unsupported multipathd JSON schema version: {major}.{minor}");
-                }
-            } else {
-                warn!("Missing version fields in multipathd JSON response");
-            }
-            Some(out.maps.unwrap_or_default())
-        }
-        Err(e) => {
-            warn!("Failed to parse multipathd response: {e}");
-            None
-        }
-    }
-}
-
-#[derive(Deserialize, Debug, Clone)]
-pub struct MultipathMap {
-    pub(crate) name: String,
-    pub(crate) uuid: String,
-    #[serde(rename = "path_groups")]
-    pub(crate) path_groups: Option<Vec<PathGroup>>,
-    pub(crate) vend: Option<String>,
-    pub(crate) prod: Option<String>,
-}
-
-#[derive(Deserialize, Debug, Clone)]
-struct PathGroup {
-    #[serde(rename = "dm_st")]
-    dm_st: Option<String>,
-    paths: Option<Vec<MpathPath>>,
-}
-
-#[derive(Deserialize, Debug, Clone)]
-struct MpathPath {
-    #[serde(rename = "dm_st")]
-    dm_st: Option<String>,
-}
+pub(crate) use crate::fencing::map_matches_active_lun;
+pub use crate::fencing::{parse_multipathd_response, MultipathMap};
+#[cfg(test)]
+pub(crate) use crate::fencing::{MpathPath, PathGroup};
 
 /// Configuration for multipath discovery queries.
 ///
@@ -258,83 +188,40 @@ pub async fn discover_in_use_mpaths(
 
 /// Evaluates if a multipath map has lost all paths.
 ///
-/// Missing `dm_st` fields and a missing `path_groups` array are treated as
-/// alive to prevent false fencing on transient multipathd API omissions. A
-/// path group without paths (or with a missing `paths` array) on the other
-/// hand is treated as dead on purpose: multipathd keeps failed paths visible
-/// until `dev_loss_tmo` expires and only removes them afterwards. A
-/// responsive multipathd reporting a pathless group therefore means the
-/// healthy state was already missed and the LUN has to be assumed completely
-/// broken, making fencing the safe outcome.
+/// This is a thin wrapper around [`crate::fencing::assess`], which owns
+/// the actual rules: a missing `dm_st` field or a missing `path_groups` array
+/// is treated as alive to prevent false fencing on transient multipathd API
+/// omissions, while a path group without paths (or with a missing `paths`
+/// array) is treated as dead on purpose — a responsive multipathd reporting a
+/// pathless group means the healthy state was already missed, so the LUN has
+/// to be assumed completely broken. The wrapper turns the
+/// [`crate::fencing::MapNote`]s of the pure assessment into status issues
+/// and log warnings, because the decision core itself must not touch the
+/// global status tracker. It stays until the old fencer is removed.
 pub fn is_map_dead(map: &MultipathMap) -> bool {
-    let pgs = match &map.path_groups {
-        Some(pgs) => pgs,
-        None => {
-            // Safe tradeoff: if path_groups is missing, treat the map as alive
-            // to prevent false fencing/reboots due to transient API omissions.
-            let map_name = &map.name;
-            warn!("path_groups is missing for map '{map_name}'");
-            crate::status::get_status_tracker().set_issue(
-                &format!("missing_path_groups_{map_name}"),
-                crate::status::StatusLevel::Warning,
-                format!("path_groups is missing for map '{map_name}'"),
-            );
-            return false;
-        }
-    };
-
-    for pg in pgs {
-        let pg_alive = match &pg.dm_st {
-            Some(st) => st != "offline" && st != "failed",
-            None => {
-                // Safe tradeoff: if dm_st is missing, treat the path group as alive
-                // to prevent false fencing/reboots due to transient API omissions.
-                let map_name = &map.name;
-                warn!("dm_st is missing for path group in map '{map_name}'");
+    let health = crate::fencing::assess(map);
+    for note in &health.notes {
+        let map_name = &map.name;
+        match note {
+            crate::fencing::MapNote::MissingPathGroups => {
+                warn!("path_groups is missing for map '{map_name}'");
+                crate::status::get_status_tracker().set_issue(
+                    &format!("missing_path_groups_{map_name}"),
+                    crate::status::StatusLevel::Warning,
+                    format!("path_groups is missing for map '{map_name}'"),
+                );
+            }
+            crate::fencing::MapNote::MissingDmState => {
+                warn!("dm_st is missing for map '{map_name}'");
                 crate::status::get_status_tracker().set_issue(
                     &format!("missing_dm_st_{map_name}"),
                     crate::status::StatusLevel::Warning,
                     format!("dm_st is missing for map '{map_name}'"),
                 );
-                true
-            }
-        };
-        if !pg_alive {
-            continue;
-        }
-
-        if let Some(paths) = &pg.paths {
-            // A pathless group (or a missing paths array) is deliberately
-            // counted as dead, see the function documentation above. multipathd
-            // removes paths only after dev_loss_tmo, so we must have missed the
-            // time they were marked as failed.
-            let mut active_path_found = false;
-            for path in paths {
-                if let Some(dm_st) = &path.dm_st {
-                    if dm_st != "failed" && dm_st != "faulty" && dm_st != "ghost" {
-                        active_path_found = true;
-                        break;
-                    }
-                } else {
-                    // Safe tradeoff: if dm_st is missing, treat the individual path
-                    // as alive to prevent false fencing/reboots due to transient API omissions.
-                    let map_name = &map.name;
-                    warn!("dm_st is missing for path in map '{map_name}'");
-                    crate::status::get_status_tracker().set_issue(
-                        &format!("missing_dm_st_{map_name}"),
-                        crate::status::StatusLevel::Warning,
-                        format!("dm_st is missing for map '{map_name}'"),
-                    );
-                    active_path_found = true;
-                    break;
-                }
-            }
-            if active_path_found {
-                return false;
             }
         }
     }
-    true
+    health.dead
 }
 
 static FENCING_IN_PROGRESS: std::sync::atomic::AtomicBool =
@@ -694,208 +581,6 @@ mod tests {
         get_bin_path("pvesh-mock")
     }
 
-    #[test]
-    fn test_is_map_dead_alive_cases() {
-        // 1. Map with at least one active path
-        let alive_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "36001405a415ff6800000000000000000".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("active".to_string()),
-                paths: Some(vec![
-                    MpathPath {
-                        dm_st: Some("active".to_string()),
-                    },
-                    MpathPath {
-                        dm_st: Some("failed".to_string()),
-                    },
-                ]),
-            }]),
-        };
-        assert!(!is_map_dead(&alive_map));
-
-        // 2. Map with missing dm_st field (treated as alive since not explicitly "failed")
-        let missing_st_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "36001".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: None,
-                paths: Some(vec![MpathPath { dm_st: None }]),
-            }]),
-        };
-        assert!(!is_map_dead(&missing_st_map));
-
-        // 3. Map with path state "undef" (treated as alive since it is not failed/faulty/ghost)
-        let undef_path_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "36002".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("active".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("undef".to_string()),
-                }]),
-            }]),
-        };
-        assert!(!is_map_dead(&undef_path_map));
-
-        // 4. Map with path group state "enabled"
-        let enabled_pg_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "36003".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("enabled".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("active".to_string()),
-                }]),
-            }]),
-        };
-        assert!(!is_map_dead(&enabled_pg_map));
-
-        // 5. Map with path group state "disabled" but with an active path
-        let disabled_pg_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "36004".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("disabled".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("active".to_string()),
-                }]),
-            }]),
-        };
-        assert!(!is_map_dead(&disabled_pg_map));
-
-        // 6. Map with path group state "undef"
-        let undef_pg_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "36005".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("undef".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("active".to_string()),
-                }]),
-            }]),
-        };
-        assert!(!is_map_dead(&undef_pg_map));
-    }
-
-    #[test]
-    fn test_is_map_dead_failed_cases() {
-        // 1. Map with all failed paths
-        let dead_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "368a".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("active".to_string()),
-                paths: Some(vec![
-                    MpathPath {
-                        dm_st: Some("failed".to_string()),
-                    },
-                    MpathPath {
-                        dm_st: Some("failed".to_string()),
-                    },
-                ]),
-            }]),
-        };
-        assert!(is_map_dead(&dead_map));
-
-        // 2. Map with empty paths list
-        let empty_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "368b".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("active".to_string()),
-                paths: Some(Vec::new()),
-            }]),
-        };
-        assert!(is_map_dead(&empty_map));
-
-        // 3. Map with no path groups field (treated as alive — safe tradeoff to prevent false fencing)
-        let no_pg_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "368c".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: None,
-        };
-        assert!(!is_map_dead(&no_pg_map));
-
-        // 4. Map with ghost paths only
-        let ghost_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "368d".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("active".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("ghost".to_string()),
-                }]),
-            }]),
-        };
-        assert!(is_map_dead(&ghost_map));
-
-        // 5. Map with inactive path group (dm_st is offline)
-        let inactive_pg_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "368e".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("offline".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("active".to_string()),
-                }]),
-            }]),
-        };
-        assert!(is_map_dead(&inactive_pg_map));
-
-        // 6. Map with path group state "failed"
-        let failed_pg_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "368f".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("failed".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("active".to_string()),
-                }]),
-            }]),
-        };
-        assert!(is_map_dead(&failed_pg_map));
-
-        // 7. Map with path state "faulty"
-        let faulty_path_map = MultipathMap {
-            name: "mpatha".to_string(),
-            uuid: "368g".to_string(),
-            vend: None,
-            prod: None,
-            path_groups: Some(vec![PathGroup {
-                dm_st: Some("active".to_string()),
-                paths: Some(vec![MpathPath {
-                    dm_st: Some("faulty".to_string()),
-                }]),
-            }]),
-        };
-        assert!(is_map_dead(&faulty_path_map));
-    }
-
     #[tokio::test]
     async fn test_discover_in_use_mpaths_integration() {
         let pvesh_mock = pvesh_mock_path();
@@ -941,9 +626,7 @@ mod tests {
         // test-data/.
         env::set_var(
             "PVE_SAN_STORAGE_JSON",
-            test_data
-                .parent()
-                .unwrap()
+            workspace_root()
                 .join("libpve-san")
                 .join("tests")
                 .join("fixtures")
@@ -1308,6 +991,9 @@ mod tests {
             uuid: "368f".to_string(),
             vend: None,
             prod: None,
+            queueing: None,
+            features: None,
+            sysfs: None,
             path_groups: Some(vec![PathGroup {
                 dm_st: Some("failed".to_string()),
                 paths: Some(vec![MpathPath {
@@ -1332,6 +1018,9 @@ mod tests {
                 uuid: "uuid-a".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1344,6 +1033,9 @@ mod tests {
                 uuid: "uuid-b".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1401,6 +1093,9 @@ mod tests {
                 uuid: "uuid-a".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1413,6 +1108,9 @@ mod tests {
                 uuid: "uuid-b".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1425,6 +1123,9 @@ mod tests {
                 uuid: "uuid-c".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1445,6 +1146,9 @@ mod tests {
                 uuid: "uuid-a".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("failed".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1457,6 +1161,9 @@ mod tests {
                 uuid: "uuid-b".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1469,6 +1176,9 @@ mod tests {
                 uuid: "uuid-c".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1504,6 +1214,9 @@ mod tests {
                 uuid: "uuid-a".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1516,6 +1229,9 @@ mod tests {
                 uuid: "uuid-b".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("active".to_string()),
                     paths: Some(vec![MpathPath {
@@ -1528,6 +1244,9 @@ mod tests {
                 uuid: "uuid-c".to_string(),
                 vend: None,
                 prod: None,
+                queueing: None,
+                features: None,
+                sysfs: None,
                 path_groups: Some(vec![PathGroup {
                     dm_st: Some("failed".to_string()),
                     paths: Some(vec![MpathPath {
