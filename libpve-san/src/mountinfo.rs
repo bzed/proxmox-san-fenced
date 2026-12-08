@@ -76,12 +76,9 @@ mod tests {
 
     /// Writes a mount table with the given lines into a temporary proc root
     /// and returns the root.
-    fn proc_root_with_mounts(lines: &[&str]) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "mountinfo-test-{}-{}",
-            std::process::id(),
-            lines.len()
-        ));
+    fn proc_root_with_mounts(name: &str, lines: &[&str]) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("mountinfo-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("self")).unwrap();
         std::fs::write(root.join("self").join("mountinfo"), lines.join("\n")).unwrap();
@@ -90,10 +87,13 @@ mod tests {
 
     #[test]
     fn longest_prefix_mount_wins() {
-        let root = proc_root_with_mounts(&[
-            "25 35 98:0 /var/lib /var/lib rw shared:100 - ext4 /dev/mapper/rootvg-var rw",
-            "26 25 98:1 /var/lib/vz /var/lib/vz rw - ext4 /dev/mapper/vg--vip-disk rw",
-        ]);
+        let root = proc_root_with_mounts(
+            "longest-prefix",
+            &[
+                "25 35 98:0 /var/lib /var/lib rw shared:100 - ext4 /dev/mapper/rootvg-var rw",
+                "26 25 98:1 /var/lib/vz /var/lib/vz rw - ext4 /dev/mapper/vg--vip-disk rw",
+            ],
+        );
 
         assert_eq!(
             mount_source_for("/var/lib/vz", &root).as_deref(),
@@ -109,7 +109,10 @@ mod tests {
 
     #[test]
     fn root_mount_covers_every_path() {
-        let root = proc_root_with_mounts(&["25 35 98:0 / / rw - ext4 /dev/mapper/rootvg-root rw"]);
+        let root = proc_root_with_mounts(
+            "root-mount",
+            &["25 35 98:0 / / rw - ext4 /dev/mapper/rootvg-root rw"],
+        );
 
         // The root mount covers every path, so even a path that is not
         // separately mounted resolves to the root source.
@@ -135,7 +138,10 @@ mod tests {
     fn non_device_sources_are_reported_as_is() {
         // The caller decides what a source means; a tmpfs source simply
         // never matches a device-mapper map.
-        let root = proc_root_with_mounts(&["21 1 0:21 /run /run rw nosuid - tmpfs tmpfs rw"]);
+        let root = proc_root_with_mounts(
+            "non-device",
+            &["21 1 0:21 /run /run rw nosuid - tmpfs tmpfs rw"],
+        );
 
         assert_eq!(
             mount_source_for("/run/lock", &root).as_deref(),
