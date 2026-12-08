@@ -53,6 +53,19 @@ the iSCSI lab with the anonymized names of the capture: `san-storage-01`
 (type `lvmthin`, VG `pve`, thin pool `data`). They stand in for the real
 configuration until a capture records one.
 
+The mock-test data `test-data/pvesh/storage.json` and `test-data/pve/storage.cfg`
+are likewise fabricated stand-ins for the storage configuration of the
+anonymized pvesh capture: they declare the storage IDs used by the captured
+VM configs (`local`, `storage-nvme-001`, `local-lvm`, `storage-pool-001`,
+`storage-pool-002`) with the same types and volume group names.
+
 - Affected tests: `parses_storage_json`, `parses_storage_cfg`,
   `lvm_without_vgname_is_an_error` and `unknown_type_is_other`
-  (libpve-san, `src/storage.rs`).
+  (libpve-san, `src/storage.rs`); the libpve-san integration tests that
+  resolve VM disks through the storage configuration
+  (`storage_id_differs_from_vg_name`, `thin_on_multipath_is_warned`,
+  `raw_mapper_disk_is_warned`, `pid_with_wrong_cmdline_is_not_protected`,
+  `missing_pid_file_is_not_protected`, `test_wwid_named_map_detection`,
+  `test_library_with_mock_parse_vm_104`, `test_library_sys_traversal_mode`,
+  `test_library_local_files_mode`) and the daemon test
+  `test_integration_disappeared_paths_fencing`.

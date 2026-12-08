@@ -1,0 +1,379 @@
+//! Protection resolution for the fencer.
+//!
+//! Decides which running VMs are protected by multipath: their disks are
+//! resolved through the PVE storage configuration (storage ID to volume
+//! group) and the device-mapper topology in sysfs, and each protected VM is
+//! bound to its QEMU process. Disks that cannot be protected (LVM-thin,
+//! non-LVM) produce [`DiscoveryWarning`]s instead.
+//!
+//! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
+//!
+//! This program is free software: you can redistribute it and/or modify
+//! it under the terms of the GNU Affero General Public License as published by
+//! the Free Software Foundation, either version 3 of the License, or
+//! (at your option) any later version.
+//!
+//! This program is distributed in the hope that it will be useful,
+//! but WITHOUT ANY WARRANTY; without even the implied warranty of
+//! MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+//! GNU Affero General Public License for more details.
+//!
+//! You should have received a copy of the GNU Affero General Public License
+//! along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use log::warn;
+
+use crate::qemu_pid::{read_qemu_process, QemuProcess};
+use crate::storage::StorageKind;
+use crate::sysfs;
+use crate::sysfs::MpathDetector;
+use crate::{PveSanClient, PveSanResult, VmDisk};
+
+/// The host paths are read from during discovery.
+///
+/// All three roots are plain paths so that tests can point discovery at a
+/// generated sysfs/proc tree instead of the real host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPaths {
+    /// Root of the sysfs tree; the device-mapper topology is read from
+    /// `<sys_root>/block/dm-N/`.
+    pub sys_root: PathBuf,
+    /// Root of the proc tree; QEMU process state is read from
+    /// `<proc_root>/<pid>/`.
+    pub proc_root: PathBuf,
+    /// Directory holding the QEMU PID files (`<vmid>.pid`).
+    pub qemu_pid_dir: PathBuf,
+}
+
+/// A running VM whose disks are protected by multipath.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProtectedVm {
+    /// The VM ID.
+    pub vmid: u64,
+    /// The VM name from its configuration.
+    pub name: String,
+    /// The multipath maps (device-mapper names) backing the VM's protected
+    /// disks, sorted.
+    pub maps: BTreeSet<String>,
+    /// The QEMU process backing the VM.
+    pub process: QemuProcess,
+}
+
+/// A discovery finding that is not a protected VM.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DiscoveryWarning {
+    /// A disk on an LVM-thin storage sits on (or above) a multipath map.
+    /// Thin storage is reported but never fenced.
+    ThinOnMultipath {
+        /// The VM the disk belongs to.
+        vmid: u64,
+        /// The disk device ID (e.g. `scsi0`).
+        disk: String,
+        /// The storage ID the disk lives on.
+        storage: String,
+    },
+    /// A disk that is not an LVM volume resolves to a multipath map.
+    OtherOnMultipath {
+        /// The VM the disk belongs to.
+        vmid: u64,
+        /// The disk device ID (e.g. `scsi0`).
+        disk: String,
+        /// The resolved multipath map name(s), joined with `" / "`.
+        detail: String,
+    },
+    /// A VM has protected disks but its QEMU process could not be read.
+    NoProcess {
+        /// The VM the warning belongs to.
+        vmid: u64,
+        /// Why the QEMU process could not be read.
+        reason: String,
+    },
+}
+
+/// The result of a discovery run: the protected VMs and the warnings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Discovery {
+    /// The protected VMs, sorted by VM ID.
+    pub vms: Vec<ProtectedVm>,
+    /// The warnings, grouped per VM in disk order.
+    pub warnings: Vec<DiscoveryWarning>,
+}
+
+/// The resolved disks of one running VM plus the multipath maps they use.
+pub(crate) struct ResolvedVm {
+    pub vmid: u64,
+    pub name: String,
+    pub status: String,
+    pub disks: Vec<VmDisk>,
+    pub maps: BTreeSet<String>,
+}
+
+/// The problem a disk causes during protection resolution.
+enum DiskIssue {
+    /// The disk lives on an LVM-thin storage that reaches a multipath map.
+    Thin { storage: String },
+    /// The disk is not an LVM volume but reaches a multipath map.
+    Other { detail: String },
+}
+
+/// The device-mapper name of an LVM volume.
+///
+/// LVM doubles dashes in volume group and logical volume names and joins the
+/// parts with a single dash; the kernel device-mapper name of the volume is
+/// exactly that string (see `lvcons.displayName` in lvm2).
+pub fn lv_dm_name(vg: &str, lv: &str) -> String {
+    format!("{}-{}", vg.replace('-', "--"), lv.replace('-', "--"))
+}
+
+/// Scans the device-mapper topology of `sys_root` and returns, for every
+/// device-mapper device whose chain reaches a multipath map, the set of
+/// those maps. The map is keyed by both the mapped name (`dm/name`) and the
+/// kernel name (`dm-N`), so disks can be resolved by either.
+fn scan_dm_maps(sys_root: &Path, detector: &MpathDetector) -> HashMap<String, BTreeSet<String>> {
+    let mut maps: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let block_dir = sys_root.join("block");
+    let entries = match std::fs::read_dir(&block_dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            warn!("Failed to read {}: {e}", block_dir.display());
+            return maps;
+        }
+    };
+
+    for entry in entries.flatten() {
+        let device = entry.file_name().to_string_lossy().to_string();
+        if !device.starts_with("dm-") {
+            continue;
+        }
+
+        let mpaths: BTreeSet<String> = sysfs::find_multipaths_for_dm(
+            &device,
+            &mut HashSet::new(),
+            detector,
+            &sys_root.to_string_lossy(),
+        )
+        .into_iter()
+        .collect();
+        if mpaths.is_empty() {
+            continue;
+        }
+
+        let name_path = block_dir.join(&device).join("dm").join("name");
+        if let Ok(mapped_name) = std::fs::read_to_string(name_path) {
+            maps.insert(mapped_name.trim().to_string(), mpaths.clone());
+        }
+        maps.insert(device, mpaths);
+    }
+
+    maps
+}
+
+/// Resolves one disk of a VM: `storage` is the disk spec
+/// (`<storage id>:<volume>` or a device path), `metadata` the disk metadata
+/// from the VM config. Returns the multipath maps backing the disk (empty
+/// unless the disk is a thick LVM volume on a map) and the issue to report.
+fn resolve_disk(
+    storage: &str,
+    metadata: Option<&HashMap<String, String>>,
+    storages: &HashMap<String, StorageKind>,
+    dm_maps: &HashMap<String, BTreeSet<String>>,
+) -> (BTreeSet<String>, Option<DiskIssue>) {
+    // CD-ROMs and pseudo disks are never protected.
+    match metadata.and_then(|m| m.get("media")).map(String::as_str) {
+        Some("cdrom") | Some("none") => return (BTreeSet::new(), None),
+        _ => {}
+    }
+
+    if let Some((storage_id, volume)) = storage.split_once(':') {
+        match storages.get(storage_id) {
+            Some(StorageKind::Lvm { vgname }) => {
+                let dm_name = lv_dm_name(vgname, volume);
+                let maps = dm_maps.get(&dm_name).cloned().unwrap_or_default();
+                (maps, None)
+            }
+            Some(StorageKind::LvmThin { vgname, .. }) => {
+                let dm_name = lv_dm_name(vgname, volume);
+                let maps = dm_maps.get(&dm_name).cloned().unwrap_or_default();
+                if maps.is_empty() {
+                    (BTreeSet::new(), None)
+                } else {
+                    (
+                        BTreeSet::new(),
+                        Some(DiskIssue::Thin {
+                            storage: storage_id.to_string(),
+                        }),
+                    )
+                }
+            }
+            // Other storage types carry no path or pool information in the
+            // parsed configuration, so they cannot be resolved here.
+            _ => (BTreeSet::new(), None),
+        }
+    } else if let Some(map_name) = storage.strip_prefix("/dev/mapper/") {
+        match dm_maps.get(map_name) {
+            Some(maps) => (
+                BTreeSet::new(),
+                Some(DiskIssue::Other {
+                    detail: maps.iter().cloned().collect::<Vec<_>>().join(" / "),
+                }),
+            ),
+            None => (BTreeSet::new(), None),
+        }
+    } else {
+        (BTreeSet::new(), None)
+    }
+}
+
+impl PveSanClient {
+    /// Resolves the disks of every running VM against the storage
+    /// configuration and the device-mapper topology of `sys_root`.
+    ///
+    /// Returns the resolved VMs, the multipath maps in use per VM (only for
+    /// VMs with at least one resolved map) and the warnings about disks that
+    /// are not protected.
+    pub(crate) async fn resolve_running_vms(
+        &self,
+        detector: &MpathDetector,
+        sys_root: &Path,
+    ) -> PveSanResult<(
+        Vec<ResolvedVm>,
+        HashMap<String, Vec<String>>,
+        Vec<DiscoveryWarning>,
+    )> {
+        let storages: HashMap<String, StorageKind> = self
+            .list_storage()
+            .await?
+            .into_iter()
+            .map(|def| (def.id, def.kind))
+            .collect();
+        let dm_maps = scan_dm_maps(sys_root, detector);
+
+        let mut vms = Vec::new();
+        let mut multipath_devices: HashMap<String, Vec<String>> = HashMap::new();
+        let mut warnings = Vec::new();
+
+        for (vmid, status) in self.list_running_vms().await? {
+            let config_map = match self.get_vm_config(vmid).await {
+                Ok(config) => config,
+                Err(e) => {
+                    warn!("Failed to get config for VM {vmid}: {e}");
+                    continue;
+                }
+            };
+            let name = config_map
+                .get("name")
+                .cloned()
+                .unwrap_or_else(|| format!("vm-{vmid}"));
+            let mut disks = self.extract_disks(&config_map)?;
+
+            let mut maps = BTreeSet::new();
+            for disk in &mut disks {
+                let (disk_maps, issue) =
+                    resolve_disk(&disk.storage, disk.metadata.as_ref(), &storages, &dm_maps);
+                if !disk_maps.is_empty() {
+                    let mut mpath_list: Vec<String> = disk_maps.into_iter().collect();
+                    mpath_list.sort();
+                    disk.device_mapper_name = Some(mpath_list.join(" / "));
+                    disk.device_path = Some(
+                        mpath_list
+                            .iter()
+                            .map(|name| format!("/dev/mapper/{name}"))
+                            .collect::<Vec<_>>()
+                            .join(" / "),
+                    );
+                    maps.extend(mpath_list);
+                }
+                if let Some(issue) = issue {
+                    warnings.push(match issue {
+                        DiskIssue::Thin { storage } => DiscoveryWarning::ThinOnMultipath {
+                            vmid,
+                            disk: disk.device_id.clone(),
+                            storage,
+                        },
+                        DiskIssue::Other { detail } => DiscoveryWarning::OtherOnMultipath {
+                            vmid,
+                            disk: disk.device_id.clone(),
+                            detail,
+                        },
+                    });
+                }
+            }
+
+            if !maps.is_empty() {
+                // BTreeSet iteration is sorted, so the list is already ordered.
+                let sorted_maps: Vec<String> = maps.iter().cloned().collect();
+                multipath_devices.insert(vmid.to_string(), sorted_maps);
+            }
+
+            vms.push(ResolvedVm {
+                vmid,
+                name,
+                status,
+                disks,
+                maps,
+            });
+        }
+
+        Ok((vms, multipath_devices, warnings))
+    }
+
+    /// Discovers the VMs protected by multipath on this node.
+    ///
+    /// A VM is protected when at least one of its disks is a thick LVM
+    /// volume whose device chain reaches a multipath map and its QEMU
+    /// process is running; protection is bound to that process (PID plus
+    /// start time). Disks that are not protected produce
+    /// [`DiscoveryWarning`]s.
+    pub async fn discover(
+        &self,
+        detector: &MpathDetector,
+        paths: &HostPaths,
+    ) -> PveSanResult<Discovery> {
+        let (vms, _, warnings) = self.resolve_running_vms(detector, &paths.sys_root).await?;
+
+        let mut protected_vms = Vec::new();
+        let mut warnings = warnings;
+        for vm in vms {
+            if vm.maps.is_empty() {
+                continue;
+            }
+            match read_qemu_process(paths, vm.vmid) {
+                Ok(process) => protected_vms.push(ProtectedVm {
+                    vmid: vm.vmid,
+                    name: vm.name,
+                    maps: vm.maps,
+                    process,
+                }),
+                Err(reason) => warnings.push(DiscoveryWarning::NoProcess {
+                    vmid: vm.vmid,
+                    reason,
+                }),
+            }
+        }
+
+        protected_vms.sort_by_key(|vm| vm.vmid);
+        warnings.sort_by_key(|warning| match warning {
+            DiscoveryWarning::ThinOnMultipath { vmid, .. }
+            | DiscoveryWarning::OtherOnMultipath { vmid, .. }
+            | DiscoveryWarning::NoProcess { vmid, .. } => *vmid,
+        });
+
+        Ok(Discovery {
+            vms: protected_vms,
+            warnings,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lv_dm_name;
+
+    #[test]
+    fn lv_dm_name_doubles_dashes() {
+        assert_eq!(lv_dm_name("vg-san-01", "lv-0001"), "vg--san--01-lv--0001");
+    }
+}

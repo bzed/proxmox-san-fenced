@@ -215,12 +215,21 @@ fn assert_status_file(status_file_path: &std::path::Path, expected_prefix: &str)
     );
 }
 
-/// Helper to start the pve-san-fenced daemon
-fn start_fencer(ctx: &mut TestContext, node_name: &str, extra_args: &[&str]) {
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+/// Helper to start the pve-san-fenced daemon with custom PVE data sources.
+///
+/// Discovery resolves the VM disks through the storage configuration (the
+/// `storage.json` of the pvesh mock data dir) and the device-mapper topology
+/// of `sys_root`, so tests that need a specific storage or disk layout pass
+/// generated data instead of the captured defaults.
+fn start_fencer_with_dirs(
+    ctx: &mut TestContext,
+    node_name: &str,
+    extra_args: &[&str],
+    pvesh_dir: &Path,
+    sys_root: &Path,
+) {
     let fencer_bin = get_bin_path("pve-san-fenced");
     let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let test_data_dir = workspace.join("test-data/pvesh");
 
     let nodes_dir = ctx.temp_dir.join("nodes");
 
@@ -256,7 +265,8 @@ fn start_fencer(ctx: &mut TestContext, node_name: &str, extra_args: &[&str]) {
         cmd.arg(arg);
     }
 
-    cmd.env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
+    cmd.env("PVE_SAN_TEST_DATA_DIR", pvesh_dir)
+        .env("PVE_SAN_SYS_PATH", sys_root)
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
         .env("RUST_LOG", "debug") // Set log level to debug for the fencer under test!
@@ -265,6 +275,73 @@ fn start_fencer(ctx: &mut TestContext, node_name: &str, extra_args: &[&str]) {
 
     let child = cmd.spawn().expect("Failed to start pve-san-fenced");
     ctx.target_daemon = Some(child);
+}
+
+/// Helper to start the pve-san-fenced daemon with the captured test data
+fn start_fencer(ctx: &mut TestContext, node_name: &str, extra_args: &[&str]) {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    start_fencer_with_dirs(
+        ctx,
+        node_name,
+        extra_args,
+        &workspace.join("test-data/pvesh"),
+        &workspace.join("test-data/sys"),
+    );
+}
+
+/// Writes the PVE data and sysfs tree of a single running test VM whose disk
+/// is a spanned LUN: its LVM volume is stacked on two multipath maps, so a
+/// failure of either map fails the whole spanned LUN and triggers the
+/// `has_failed_spanned` fencing path. Returns the PVE data directory and the
+/// generated sysfs root.
+fn write_spanned_lun_data(temp_dir: &Path, node_name: &str) -> (PathBuf, PathBuf) {
+    let pvesh_dir = temp_dir.join("custom_pvesh");
+    fs::create_dir_all(pvesh_dir.join("get_nodes/config")).unwrap();
+
+    // Storage configuration of the test VM: `storage-pool-01` is an LVM
+    // storage whose volume group carries the same name.
+    fs::write(
+        pvesh_dir.join("storage.json"),
+        r#"[{"storage": "storage-pool-01", "type": "lvm", "vgname": "storage-pool-01"}]"#,
+    )
+    .unwrap();
+
+    // The test node runs exactly one VM whose only disk is the spanned LUN.
+    fs::write(
+        pvesh_dir
+            .join("get_nodes")
+            .join(format!("{node_name}_qemu.json")),
+        r#"[{"name":"test-vm","pid":1234,"status":"running","vmid":100}]"#,
+    )
+    .unwrap();
+    fs::write(
+        pvesh_dir.join("get_nodes/config/100.json"),
+        r#"{"scsi0":"storage-pool-01:vm-100-disk-0.qcow2,size=10G"}"#,
+    )
+    .unwrap();
+
+    // Generated sysfs: dm-0 and dm-1 are multipath maps, dm-2 is the LVM
+    // volume of the test VM stacked on both of them.
+    let sys_root = temp_dir.join("sys");
+    for (device, name, slaves) in [
+        ("dm-0", "mpatha", Vec::<&str>::new()),
+        ("dm-1", "mpathb", Vec::<&str>::new()),
+        (
+            "dm-2",
+            "storage--pool--01-vm--100--disk--0.qcow2",
+            vec!["dm-0", "dm-1"],
+        ),
+    ] {
+        let dm_dir = sys_root.join("block").join(device);
+        fs::create_dir_all(dm_dir.join("dm")).unwrap();
+        fs::write(dm_dir.join("dm").join("name"), format!("{name}\n")).unwrap();
+        for slave in slaves {
+            fs::create_dir_all(dm_dir.join("slaves")).unwrap();
+            fs::write(dm_dir.join("slaves").join(slave), "").unwrap();
+        }
+    }
+
+    (pvesh_dir, sys_root)
 }
 
 #[test]
@@ -399,9 +476,10 @@ fn test_integration_transient_failure_recovery() {
     let mut ctx = TestContext::new("transient_failure", "pve001");
 
     // Cycle through maps mapping healthy -> failed -> healthy -> failed...
-    // Both responses include mpathb which is in use by the test VMs, so the
-    // phase shifts from the discovery queries interleaving with the
-    // monitoring polls cannot produce consecutive failure observations.
+    // Each failing poll kills the whole monitored set through the spanned LUN
+    // (the failing map makes the `+` group fail), so every failing observation
+    // increments the counter by one and the alternating healthy observation
+    // resets it before the threshold is reached.
     let fixtures = prepare_multipathd_fixtures(
         &ctx,
         &["all_active_running.json", "failed_all_timeout.json"],
@@ -412,8 +490,12 @@ fn test_integration_transient_failure_recovery() {
         "show maps json=all_active_running_with_mpathb.json,failed_all_timeout_with_mpathb.json,all_active_running_with_mpathb.json",
     );
 
+    // The only running test VM has its disk as a spanned LUN (an LVM volume
+    // stacked on both multipath maps).
+    let (pvesh_dir, sys_root) = write_spanned_lun_data(&ctx.temp_dir, "pve001");
+
     // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
+    start_fencer_with_dirs(&mut ctx, "pve001", &[], &pvesh_dir, &sys_root);
 
     // Sleep for 6 seconds to witness multiple cycles
     std::thread::sleep(Duration::from_secs(6));
@@ -683,6 +765,7 @@ fn test_integration_debug_log_mode() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
+        .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
         .env("PVE_SAN_DEBUG", "true")
@@ -760,6 +843,7 @@ fn test_integration_hanging_multipathd() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
+        .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
         .env("RUST_LOG", "debug")
@@ -844,6 +928,7 @@ fn test_integration_unresponsive_multipathd_connection_timeout() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
+        .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
         .env("RUST_LOG", "debug")
@@ -918,6 +1003,7 @@ fn test_integration_unreachable_multipathd() {
         .arg("--status-file")
         .arg(&status_path)
         .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
+        .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
         .env("RUST_LOG", "debug")
@@ -969,11 +1055,16 @@ fn test_integration_unreachable_multipathd() {
 fn test_integration_partial_failure_fencing() {
     let mut ctx = TestContext::new("partial_failure_fencing", "pve001");
 
+    // The only running test VM has its disk as a spanned LUN (an LVM volume
+    // stacked on both multipath maps): while one map stays healthy the death
+    // of the other map still fails the whole spanned LUN and must fence.
+    let (pvesh_dir, sys_root) = write_spanned_lun_data(&ctx.temp_dir, "pve001");
+
     // Start mock daemon with maps where mpathb is failed but mpatha is active
     start_mockd(&mut ctx, "show maps json=mpatha_active_mpathb_failed.json");
 
     // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
+    start_fencer_with_dirs(&mut ctx, "pve001", &[], &pvesh_dir, &sys_root);
 
     // The daemon should fence after 3 failures (max-failures 3, poll-interval 1s)
     let start = std::time::Instant::now();
@@ -1517,6 +1608,7 @@ fn test_integration_discovery_timestamp_no_stale() {
         .arg(&status_file_path);
 
     cmd.env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
+        .env("PVE_SAN_SYS_PATH", workspace.join("test-data/sys"))
         .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
         .env("RUST_LOG", "debug")
@@ -1799,11 +1891,11 @@ fn test_integration_disappeared_paths_fencing() {
     let custom_pvesh_dir = ctx.temp_dir.join("custom_pvesh");
     fs::create_dir_all(custom_pvesh_dir.join("get_nodes/config")).unwrap();
 
-    // Copy lsblk.json so libpve-san can build its mpath_map
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    fs::copy(
-        workspace.join("test-data/pvesh/lsblk.json"),
-        custom_pvesh_dir.join("lsblk.json"),
+    // Storage configuration of the test VM: `storage-pool-01` is an LVM
+    // storage whose volume group carries the same name.
+    fs::write(
+        custom_pvesh_dir.join("storage.json"),
+        r#"[{"storage": "storage-pool-01", "type": "lvm", "vgname": "storage-pool-01"}]"#,
     )
     .unwrap();
 
@@ -1815,9 +1907,39 @@ fn test_integration_disappeared_paths_fencing() {
     .unwrap();
     fs::write(
         custom_pvesh_dir.join("get_nodes/config/100.json"),
-        r#"{"scsi0":"/dev/mapper/mpatha,size=10G"}"#,
+        r#"{"scsi0":"storage-pool-01:vm-100-disk-0.qcow2,size=10G"}"#,
     )
     .unwrap();
+
+    // Generated sysfs tree: dm-0 is the multipath map, dm-1 the LVM volume
+    // of the test VM stacked on it. The generated tree keeps the test
+    // independent of the captured device names in test-data/sys.
+    let sys_root = ctx.temp_dir.join("sys");
+    for (device, name, uuid, slaves) in [
+        (
+            "dm-0",
+            "mpatha",
+            "mpath-360000000000000000000000000000001",
+            Vec::<&str>::new(),
+        ),
+        (
+            "dm-1",
+            "storage--pool--01-vm--100--disk--0.qcow2",
+            "",
+            vec!["dm-0"],
+        ),
+    ] {
+        let dm_dir = sys_root.join("block").join(device);
+        fs::create_dir_all(dm_dir.join("dm")).unwrap();
+        fs::write(dm_dir.join("dm").join("name"), format!("{name}\n")).unwrap();
+        if !uuid.is_empty() {
+            fs::write(dm_dir.join("dm").join("uuid"), format!("{uuid}\n")).unwrap();
+        }
+        for slave in slaves {
+            fs::create_dir_all(dm_dir.join("slaves")).unwrap();
+            fs::write(dm_dir.join("slaves").join(slave), "").unwrap();
+        }
+    }
 
     // Start fencer with custom PVE_SAN_TEST_DATA_DIR
     let _workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1840,6 +1962,7 @@ fn test_integration_disappeared_paths_fencing() {
         .arg(&status_file_path);
 
     cmd.env("PVE_SAN_TEST_DATA_DIR", custom_pvesh_dir)
+        .env("PVE_SAN_SYS_PATH", sys_root)
         .env("PVE_SAN_SYS_NODES_DIR", ctx.temp_dir.join("nodes"))
         .env("PVE_SAN_FENCE_DRY_RUN", "1")
         .env("RUST_LOG", "debug")
@@ -2209,7 +2332,14 @@ defaults {
         r#"{"scsi0":"teststore:vm-100-disk-0,size=10G"}"#,
     )
     .unwrap();
-    fs::write(pvesh_dir.join("lsblk.json"), r#"{"blockdevices": []}"#).unwrap();
+    // Storage configuration of the test VM: `teststore` is an LVM storage
+    // whose volume group carries the same name, so discovery resolves the VM
+    // disk to the device-mapper name of its LVM volume.
+    fs::write(
+        pvesh_dir.join("storage.json"),
+        r#"[{"storage": "teststore", "type": "lvm", "vgname": "teststore"}]"#,
+    )
+    .unwrap();
 
     let fencer_bin = get_bin_path("pve-san-fenced");
     let pvesh_mock_bin = get_bin_path("pvesh-mock");

@@ -1,0 +1,26 @@
+[
+    {
+        "storage": "local",
+        "type": "dir"
+    },
+    {
+        "storage": "storage-nvme-001",
+        "type": "dir"
+    },
+    {
+        "storage": "local-lvm",
+        "type": "lvmthin",
+        "vgname": "pve",
+        "thinpool": "data"
+    },
+    {
+        "storage": "storage-pool-001",
+        "type": "lvm",
+        "vgname": "storage-pool-001"
+    },
+    {
+        "storage": "storage-pool-002",
+        "type": "lvm",
+        "vgname": "storage-pool-002"
+    }
+]

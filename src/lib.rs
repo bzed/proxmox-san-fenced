@@ -929,8 +929,9 @@ mod tests {
         }
 
         // Set the environment variables for mocking
-        let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR"]);
+        let _guard = EnvGuard::new(&["PVE_SAN_TEST_DATA_DIR", "PVE_SAN_SYS_PATH"]);
         env::set_var("PVE_SAN_TEST_DATA_DIR", &test_data);
+        env::set_var("PVE_SAN_SYS_PATH", test_data.parent().unwrap().join("sys"));
 
         // Call discovery logic
         let result = discover_in_use_mpaths(

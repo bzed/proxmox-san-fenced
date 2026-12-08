@@ -114,18 +114,3 @@ pub struct BlockDeviceInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mount_point: Option<String>,
 }
-
-/// A block device as reported by lsblk (subset of fields)
-#[derive(Deserialize, Debug, Clone)]
-pub(crate) struct LsblkDevice {
-    pub(crate) name: String,
-    #[serde(rename = "type")]
-    pub(crate) device_type: String,
-    pub(crate) children: Option<Vec<LsblkDevice>>,
-}
-
-/// The lsblk JSON output root
-#[derive(Deserialize, Debug, Clone)]
-pub(crate) struct LsblkOutput {
-    pub(crate) blockdevices: Option<Vec<LsblkDevice>>,
-}
