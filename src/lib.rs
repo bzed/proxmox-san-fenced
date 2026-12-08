@@ -17,6 +17,7 @@ pub mod config;
 pub mod driver;
 pub mod fencing;
 pub mod procops;
+pub mod record;
 pub mod status;
 pub mod sysrq;
 
