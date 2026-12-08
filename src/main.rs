@@ -25,6 +25,16 @@ use libpve_san::HostPaths;
 use pve_san_fenced::driver::{run, FenceMode, NoRecorder};
 use pve_san_fenced::{sysrq, CoreOptions, DiscoveryBackoff};
 
+/// The host name of this node from `/proc/sys/kernel/hostname`, or
+/// `localhost` when it cannot be read; PVE node names are host names.
+fn default_node_name() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_string())
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "localhost".to_string())
+}
+
 /// SAN fencing daemon for Proxmox VE
 #[derive(Parser, Debug, PartialEq)]
 #[command(name = "pve-san-fenced")]
@@ -58,10 +68,14 @@ struct Cli {
     #[arg(long, env = "PVE_SAN_SOCKET", default_value = libmultipath::DEFAULT_SOCKET)]
     socket: String,
 
-    /// The name of the local Proxmox node (required; there is no hostname
-    /// default so a node can only be monitored when explicitly named)
-    #[arg(long = "node-name", short = 'n', env = "PVE_SAN_NODE_NAME")]
-    node_name: Option<String>,
+    /// The name of the local Proxmox node (default: the host name)
+    #[arg(
+        long = "node-name",
+        short = 'n',
+        env = "PVE_SAN_NODE_NAME",
+        default_value_t = default_node_name()
+    )]
+    node_name: String,
 
     /// Command to use for Proxmox VE API queries
     #[arg(long, env = "PVE_SAN_PVESH_COMMAND", default_value = "pvesh")]
@@ -236,12 +250,7 @@ async fn main() {
         status_query(&cli);
     }
 
-    // The node name is required for the daemon (there is no hostname default),
-    // but the status query above runs without it.
-    let node_name = match cli.node_name {
-        Some(name) => name,
-        None => config_error("--node-name is required"),
-    };
+    let node_name = cli.node_name.clone();
 
     // Set the status file and the poll interval now, so every configuration
     // error below is reported in the status file before the daemon exits.
@@ -329,4 +338,19 @@ async fn main() {
     };
 
     run(options, &NoRecorder).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The packaged service runs the daemon without `--node-name` and the
+    /// default file only has `PVE_SAN_NODE_NAME` commented out, so the node
+    /// name must keep falling back to the host name.
+    #[test]
+    fn node_name_defaults_to_hostname() {
+        std::env::remove_var("PVE_SAN_NODE_NAME");
+        let cli = Cli::try_parse_from(["pve-san-fenced"]).expect("parses without --node-name");
+        assert_eq!(cli.node_name, default_node_name());
+    }
 }

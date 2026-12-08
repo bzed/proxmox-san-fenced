@@ -1244,18 +1244,6 @@ fn test_integration_clap_validation() {
         String::from_utf8_lossy(&output.stderr).contains("poll-interval cannot be 0"),
         "poll-interval 0 must report the reason"
     );
-
-    // The node name is required (no hostname default).
-    let output = Command::new(get_bin_path("pve-san-fenced"))
-        .arg("--status-file")
-        .arg(status_file)
-        .output()
-        .unwrap();
-    assert!(!output.status.success(), "Missing --node-name must fail");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("--node-name is required"),
-        "Missing --node-name must report the reason"
-    );
 }
 
 #[test]

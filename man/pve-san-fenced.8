@@ -45,7 +45,7 @@ Seconds a killed VM may stay alive (or keep being liveness-checked) before the f
 Multipathd socket path to connect to. Default is @/org/kernel/linux/storage/multipathd. Supports both abstract namespace sockets (prefixed with `@`) and standard Unix domain socket files.
 .TP
 .BI \-n ", " \-\-node\-name " name"
-The name of the local Proxmox VE node. Required; must exist as a directory in /etc/pve/nodes (see PVE_SAN_SYS_NODES_DIR).
+The name of the local Proxmox VE node. Default is the local hostname. Must exist as a directory in /etc/pve/nodes (see PVE_SAN_SYS_NODES_DIR).
 .TP
 .BI \-\-pvesh\-command " command"
 Command or path to use for Proxmox VE API queries. Default is "pvesh".
@@ -102,7 +102,7 @@ Seconds a killed VM may stay alive before the fencing action escalates to the Sy
 Multipathd socket path to connect to. Corresponds to \fB\-\-socket\fR. Supports both abstract namespace sockets and standard Unix domain socket files.
 .TP
 .B PVE_SAN_NODE_NAME
-The name of the local Proxmox VE node. Corresponds to \fB\-\-node\-name\fR. Required.
+The name of the local Proxmox VE node. Corresponds to \fB\-\-node\-name\fR.
 .TP
 .B PVE_SAN_PVESH_COMMAND
 Command or path to use for Proxmox VE API queries. Corresponds to \fB\-\-pvesh\-command\fR.

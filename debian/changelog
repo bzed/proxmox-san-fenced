@@ -8,17 +8,17 @@ pve-san-fenced (0.4.0) unstable; urgency=medium
     QEMU start time
   * Discovery resolves each VM's disks through the PVE storage
     configuration (storage.cfg / the API's storage list) instead of
-    the old lsblk/VG-name heuristics; known disk formats (rbd, zfspool,
-    dir, by-id symlinks) are handled and unprotected disks are reported
+    the old lsblk/VG-name heuristics; only thick LVM disks on multipath
+    are protected, LVM-thin, raw /dev/mapper and /dev/disk/by-id disks and
+    dir storages on multipath are reported as unprotected (ZFS pools on
+    multipath cannot be detected yet)
   * The daemon polls the QEMU PID directory: a VM appearing or changing
     triggers an immediate discovery re-run; failed discovery keeps the
     last successful result and retries with exponential backoff
   * New CLI options: --kill-margin (5 s), --kill-timeout (30 s),
     --qemu-pid-dir, --proc-root, --sys-root with the matching
     PVE_SAN_KILL_MARGIN, PVE_SAN_KILL_TIMEOUT, PVE_SAN_QEMU_PID_DIR,
-    PVE_SAN_PROC_ROOT and PVE_SAN_SYS_ROOT environment variables;
-    --node-name is required (no hostname fallback) and PVE_SAN_NODE_NAME
-    works without it being set on the command line
+    PVE_SAN_PROC_ROOT and PVE_SAN_SYS_ROOT environment variables
   * Removed: --target-wwids, --debug and the old node-wide fencer
     (Fencer, discover_in_use_mpaths, is_map_dead, check_maps_config);
     multipath config policy findings (no_path_retry "queue",
