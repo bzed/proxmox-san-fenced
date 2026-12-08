@@ -32,19 +32,6 @@ use log::warn;
 use serde::{Deserialize, Serialize};
 use std::env;
 
-/// Returns `true` if the given multipath map is part of the active LUN set.
-///
-/// Active LUNs are stored as map names or UUIDs; multiple multipath devices
-/// of a single VM are stored as a `+`-joined group.
-pub(crate) fn map_matches_active_lun(map: &MultipathMap, lun: &str) -> bool {
-    if lun.contains('+') {
-        lun.split('+')
-            .any(|part| part == map.name || part == map.uuid)
-    } else {
-        lun == map.name || lun == map.uuid
-    }
-}
-
 /// The top-level `show maps json` reply from the multipathd transport.
 #[derive(Deserialize, Debug)]
 pub(crate) struct MultipathOutput {

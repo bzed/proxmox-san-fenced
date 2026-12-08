@@ -29,13 +29,10 @@ mod trigger;
 mod types;
 
 pub use core::FencingCore;
-pub(crate) use map::map_matches_active_lun;
 pub use map::{
     assess, parse_multipathd_response, queue_releases_io, queues_forever, MapHealth, MapNote,
     MultipathMap, Queueing,
 };
-#[cfg(test)]
-pub(crate) use map::{MpathPath, PathGroup};
 pub use types::{
     Action, CoreOptions, EscalationReason, IssueLevel, KillOutcome, Liveness, MapConfig,
     Observation, Transport,

@@ -1,4 +1,4 @@
-.TH PVE-SAN-FENCED 8 "September 2026" "Version 0.3.0" "PVE SAN Fenced Daemon"
+.TH PVE-SAN-FENCED 8 "December 2026" "Version 0.4.0" "PVE SAN Fenced Daemon"
 .SH NAME
 pve-san-fenced \- SAN fencing daemon for Proxmox VE
 .SH SYNOPSIS
@@ -6,15 +6,18 @@ pve-san-fenced \- SAN fencing daemon for Proxmox VE
 [\fB\-\-poll\-interval\fR \fIseconds\fR]
 [\fB\-\-discovery\-interval\fR \fIseconds\fR]
 [\fB\-\-max\-failures\fR \fIcount\fR]
-[\fB\-\-target\-wwids\fR \fIwwid1,wwid2,...\fR]
+[\fB\-\-kill\-margin\fR \fIseconds\fR]
+[\fB\-\-kill\-timeout\fR \fIseconds\fR]
 [\fB\-\-socket\fR \fIpath\fR]
-[\fB\-\-node\-name\fR \fIname\fR]
+[\fB\-n\fR | \fB\-\-node\-name\fR \fIname\fR]
 [\fB\-\-pvesh\-command\fR \fIcommand\fR]
 [\fB\-\-sysrq\-char\fR|\fB\-\-sysrq\-chars\fR \fIsequence\fR]
 [\fB\-t\fR | \fB\-\-test\-mode\fR]
-[\fB\-\-debug\fR]
 [\fB\-\-status\fR]
 [\fB\-\-status\-file\fR \fIpath\fR]
+[\fB\-\-qemu\-pid\-dir\fR \fIpath\fR]
+[\fB\-\-proc\-root\fR \fIpath\fR]
+[\fB\-\-sys\-root\fR \fIpath\fR]
 [\fB\-\-discovery\-max\-retries\fR \fIcount\fR]
 [\fB\-\-discovery\-backoff\-base\fR \fIseconds\fR]
 [\fB\-\-discovery\-backoff\-max\fR \fIseconds\fR]
@@ -32,14 +35,17 @@ Interval in seconds between rescanning running VMs and storage configurations. D
 .BI \-\-max\-failures " count"
 Number of consecutive polling failures (where all paths are offline/failed) required before triggering the fencing mechanism. Default is 6.
 .TP
-.BI \-\-target\-wwids " wwids"
-Specific WWIDs or multipath map names to monitor. If not specified, monitors all multipath maps in use by running VMs.
+.BI \-\-kill\-margin " seconds"
+Seconds a multipath map must have stopped queueing I/O (queueing state "off") before its protected VMs are killed; lets the I/O errors propagate to the guest before the kill. Default is 5.
+.TP
+.BI \-\-kill\-timeout " seconds"
+Seconds a killed VM may stay alive (or keep being liveness-checked) before the fencing action escalates to the kernel SysRq reset. Default is 30.
 .TP
 .BI \-\-socket " path"
 Multipathd socket path to connect to. Default is @/org/kernel/linux/storage/multipathd. Supports both abstract namespace sockets (prefixed with `@`) and standard Unix domain socket files.
 .TP
 .BI \-n ", " \-\-node\-name " name"
-The name of the local Proxmox VE node. Default is the local hostname. Must exist as a directory in /etc/pve/nodes.
+The name of the local Proxmox VE node. Required; must exist as a directory in /etc/pve/nodes (see PVE_SAN_SYS_NODES_DIR).
 .TP
 .BI \-\-pvesh\-command " command"
 Command or path to use for Proxmox VE API queries. Default is "pvesh".
@@ -48,23 +54,24 @@ Command or path to use for Proxmox VE API queries. Default is "pvesh".
 Comma-separated list of characters to write to /proc/sysrq-trigger when fencing. Default is "s,b" (sync followed by reboot). Any sync ('s') triggers a 1-second sleep to wait for the sync to complete. 'b' (reboot) and 'o' (poweroff) are terminal characters: after sending one, the daemon waits PVE_SAN_FENCE_REBOOT_TIMEOUT seconds and retries the same character before falling back to 'b'. The accepted characters are the SysRq keys known to the kernel (0-9, b, c, d, e, f, i, j, k, l, m, n, o, p, q, r, s, t, u, w, z); each is validated against the kernel.sysrq bitmask at startup.
 .TP
 .B \-t ", " \-\-test\-mode
-Run the daemon in test mode. When a fencing decision is reached, the decision is logged but
-.B trigger_fencing
-is never called, so no SysRq characters are written to
-.I /proc/sysrq-trigger .
-The daemon continues running and monitoring. Use this for validating configuration
-without risk of reboot. See also
+Run the daemon in test mode. When a fencing decision is reached, the decision is logged ("would kill ...", "would escalate ...") but no process is signalled and no SysRq character is written, so the daemon can run against a real node without touching any process. The daemon continues running and monitoring. See also
 .B PVE_SAN_FENCE_DRY_RUN
 for a different dry-run mechanism that exits the daemon after a fencing decision.
-.TP
-.B \-\-debug
-Enable debug log mode to log discovered VMs, storages, and multipath devices with their state on each discovery run.
 .TP
 .B \-\-status
 Query and print the current daemon status from the status file, exiting with the corresponding Nagios-compatible exit code (0=OK, 1=WARNING, 2=CRITICAL, 3=UNKNOWN).
 .TP
 .BI \-\-status\-file " path"
 Path to write the Nagios-compatible status file. Default is /run/pve-san-fenced/status.
+.TP
+.BI \-\-qemu\-pid\-dir " path"
+Directory holding the QEMU PID files of the node's VMs (`<vmid>.pid`). Default is /var/run/qemu-server.
+.TP
+.BI \-\-proc\-root " path"
+Root of the proc filesystem the daemon reads process states from. Default is /proc.
+.TP
+.BI \-\-sys\-root " path"
+Root of the sysfs filesystem the daemon reads the device-mapper topology from. Default is /sys.
 .TP
 .BI \-\-discovery\-max\-retries " count"
 Maximum number of consecutive discovery failures before extending the retry interval with exponential backoff. Set to 0 to disable backoff entirely. Default is 5.
@@ -85,26 +92,38 @@ Interval in seconds between rescanning running VMs and storage configurations. C
 .B PVE_SAN_MAX_FAILURES
 Number of consecutive polling failures required before triggering the fencing mechanism. Corresponds to \fB\-\-max\-failures\fR.
 .TP
+.B PVE_SAN_KILL_MARGIN
+Seconds a multipath map must have stopped queueing I/O before its protected VMs are killed. Corresponds to \fB\-\-kill\-margin\fR.
+.TP
+.B PVE_SAN_KILL_TIMEOUT
+Seconds a killed VM may stay alive before the fencing action escalates to the SysRq reset. Corresponds to \fB\-\-kill\-timeout\fR.
+.TP
 .B PVE_SAN_SOCKET
 Multipathd socket path to connect to. Corresponds to \fB\-\-socket\fR. Supports both abstract namespace sockets and standard Unix domain socket files.
 .TP
 .B PVE_SAN_NODE_NAME
-The name of the local Proxmox VE node. Corresponds to \fB\-\-node\-name\fR.
+The name of the local Proxmox VE node. Corresponds to \fB\-\-node\-name\fR. Required.
 .TP
 .B PVE_SAN_PVESH_COMMAND
 Command or path to use for Proxmox VE API queries. Corresponds to \fB\-\-pvesh\-command\fR.
 .TP
 .B PVE_SAN_TEST_MODE
-If set (to a non-empty, non-false value), runs the daemon in test/dry-run mode. Corresponds to \fB\-t\fR, \fB\-\-test\-mode\fR.
-.TP
-.B PVE_SAN_DEBUG
-If set (to a non-empty, non-false value), enables debug log mode. Corresponds to \fB\-\-debug\fR.
+If set (to a non-empty, non-false value), runs the daemon in test mode. Corresponds to \fB\-t\fR, \fB\-\-test\-mode\fR.
 .TP
 .B PVE_SAN_SYSRQ_CHAR
 Comma-separated list of characters to write to /proc/sysrq-trigger when fencing. Corresponds to \fB\-\-sysrq\-char\fR / \fB\-\-sysrq\-chars\fR.
 .TP
 .B PVE_SAN_STATUS_FILE
 Path to write the Nagios-compatible status file. Corresponds to \fB\-\-status\-file\fR.
+.TP
+.B PVE_SAN_QEMU_PID_DIR
+Directory holding the QEMU PID files of the node's VMs. Corresponds to \fB\-\-qemu\-pid\-dir\fR.
+.TP
+.B PVE_SAN_PROC_ROOT
+Root of the proc filesystem the daemon reads process states from. Corresponds to \fB\-\-proc\-root\fR.
+.TP
+.B PVE_SAN_SYS_ROOT
+Root of the sysfs filesystem the daemon reads the device-mapper topology from. Corresponds to \fB\-\-sys\-root\fR.
 .TP
 .B PVE_SAN_FENCE_DRY_RUN
 If set, the daemon enters

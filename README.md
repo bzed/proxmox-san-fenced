@@ -25,8 +25,8 @@ The project consists of the following components:
 ## How it Works
 
 1. **Discovery Phase**: On startup and at configurable intervals (default: 60 seconds), `pve-san-fenced` queries running VMs using `libpve-san` and discovers which multipath maps are actively used. Multipath devices are identified through the `multipathd show maps json` output, so any naming scheme works: WWID names (`user_friendly_names no`), friendly `mpathN` names, and user aliases. When multipathd is unreachable, detection falls back to the `mpath-` device-mapper UUID prefix and finally to the legacy `mpath` name prefix. A loud warning is logged when running VMs exist but no multipath devices can be resolved, since the fencer would not protect anything in that state.
-2. **Monitoring Phase**: At regular intervals (default: 5 seconds), it queries `multipathd` to get the path state of the monitored WWIDs.
-3. **Fencing Mechanism**: If all paths for any monitored WWID are down (i.e. state is `faulty`, `failed`, or `offline`) consecutively for a predefined threshold (default: 6 failures), the daemon immediately writes the configured SysRq sequence (default: `s,b` for sync followed by reboot) to `/proc/sysrq-trigger` to fence the node.
+2. **Monitoring Phase**: At regular intervals (default: 5 seconds), it queries `multipathd` for the path state of every multipath map and tracks the health of each map.
+3. **Fencing Mechanism**: When all paths of a map used by running VMs are down and multipathd stopped queueing I/O for it for the kill margin (default: 5 s), the daemon kills the affected VMs (SIGKILL to their QEMU processes). If a killed VM is still alive after the kill timeout (default: 30 s), the fencing escalates to the kernel SysRq reset (default sequence `s,b`: sync followed by reboot) written to `/proc/sysrq-trigger`.
 4. **Status & Monitoring Reporting**: The daemon periodically aggregates its warning and error states (e.g. discovery failures, config recommendation warnings, path failures) into a Nagios-compatible status file (default: `/run/pve-san-fenced/status`).
 
 ## Recommended Multipath Configuration
@@ -85,13 +85,17 @@ Configuration options can be customized in `/etc/default/pve-san-fenced`:
 - `PVE_SAN_POLL_INTERVAL`: Check interval in seconds (default: 5).
 - `PVE_SAN_DISCOVERY_INTERVAL`: Discovery rescanning interval in seconds (default: 60).
 - `PVE_SAN_MAX_FAILURES`: Number of consecutive failures before fencing (default: 6).
+- `PVE_SAN_KILL_MARGIN`: Seconds a map must have stopped queueing I/O before its VMs are killed (default: 5).
+- `PVE_SAN_KILL_TIMEOUT`: Seconds a killed VM may stay alive before the fencing escalates to the SysRq reset (default: 30).
 - `PVE_SAN_SOCKET`: Path to the `multipathd` Unix socket (default: `@/org/kernel/linux/storage/multipathd`). Supports both abstract namespace sockets (prefixed with `@`) and standard Unix domain socket files.
-- `PVE_SAN_NODE_NAME`: The name of the local Proxmox VE node (default: system hostname).
+- `PVE_SAN_NODE_NAME`: The name of the local Proxmox VE node (required; must exist under `PVE_SAN_SYS_NODES_DIR`).
 - `PVE_SAN_SYSRQ_CHAR`: Comma-separated list of SysRq characters to send sequentially (default: `s,b` for sync followed by reboot. A sync `'s'` causes a 1-second sleep). `'b'` (reboot) and `'o'` (poweroff) are terminal characters; a configured poweroff is never followed by a fallback reboot.
-- `PVE_SAN_TEST_MODE`: Run in test mode. Fencing decisions are logged but `trigger_fencing` is never called and the daemon stays running (default: empty).
+- `PVE_SAN_TEST_MODE`: Run in test mode. Fencing decisions are logged ("would kill ...", "would escalate ...") but no process is signalled and no SysRq character is written, and the daemon stays running (default: empty).
 - `PVE_SAN_FENCE_DRY_RUN`: If set, `trigger_fencing` is called on a fencing decision, but instead of writing to SysRq the daemon logs the decision, flushes the status file, and exits with code 0. Unlike `PVE_SAN_TEST_MODE`, the daemon does not continue running. Use this for one-shot integration tests; use `PVE_SAN_TEST_MODE` for long-running validation (default: empty).
-- `PVE_SAN_DEBUG`: Enable verbose debug logging of discovered VMs, storages, and multipath devices and their states on each discovery run (default: empty).
 - `PVE_SAN_STATUS_FILE`: Path to write the Nagios-compatible status file (default: `/run/pve-san-fenced/status`).
+- `PVE_SAN_QEMU_PID_DIR`: Directory holding the QEMU PID files of the node's VMs (default: `/var/run/qemu-server`).
+- `PVE_SAN_PROC_ROOT`: Root of the proc filesystem the daemon reads process states from (default: `/proc`).
+- `PVE_SAN_SYS_ROOT`: Root of the sysfs filesystem the daemon reads the device-mapper topology from (default: `/sys`).
 - `PVE_SAN_DISCOVERY_MAX_RETRIES`: Maximum consecutive discovery failures before extending the retry interval with exponential backoff; 0 disables backoff (default: 5).
 - `PVE_SAN_DISCOVERY_BACKOFF_BASE`: Base delay in seconds for the exponential backoff extension (default: 1).
 - `PVE_SAN_DISCOVERY_BACKOFF_MAX`: Maximum additional backoff delay in seconds (default: 30).

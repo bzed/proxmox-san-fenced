@@ -85,11 +85,8 @@ copy of a storage configuration in `test-data/`.
   `test_stopped_vms_not_included`, `test_vm_tags_preserved`,
   `test_vmid_extraction_from_pve001_qemu_json`; plus
   `test_library_local_files_mode` and `test_library_sys_traversal_mode`,
-  which use the `.cfg` variant), to
-  `test_discover_in_use_mpaths_integration` in `src/lib.rs`, and to the
-  daemon integration tests and the pve-san-query integration tests that run
-  the captured data (the `start_fencer` helper, the manual spawn sites and
-  `run_pve_san_query`).
+  which use the `.cfg` variant), and to the pve-san-query integration tests
+  that run the captured data (`run_pve_san_query`).
 
 - ZFS storage cannot be resolved to a multipath map from sysfs/proc alone (the
   pool's virtual devices are only known to the ZFS tools), so no captured data
@@ -98,12 +95,13 @@ copy of a storage configuration in `test-data/`.
   documented in the `protect` module documentation and in the `pve-san-query`
   man page.
 
-The generated-data tests (`test_wwid_named_map_detection`,
-`test_integration_disappeared_paths_fencing`,
-`test_integration_wwid_named_maps_fencing`,
-`test_integration_transient_failure_recovery`,
-`test_integration_partial_failure_fencing` and
-`query_reports_unprotected_reason`) generate their own storage configuration
-inline in their data directories; the parser tests
+The daemon integration tests (`tests/integration_test.rs`) generate their own
+storage configuration inline in their data directories (`write_vm_data` writes
+a `storage.json` and points `PVE_SAN_STORAGE_JSON` at it), as do
+`test_wwid_named_map_detection` (libpve-san),
+`test_integration_disappeared_paths_recovers`,
+`test_integration_wwid_named_maps`,
+`test_integration_transient_failure_recovery` and
+`query_reports_unprotected_reason`; the parser tests
 `lvm_without_vgname_is_an_error` and `unknown_type_is_other` test the parsers
 with inline configurations.

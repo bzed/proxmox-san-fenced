@@ -1,3 +1,35 @@
+pve-san-fenced (0.4.0) unstable; urgency=medium
+
+  * VM-level fencing: the daemon now decides per multipath map which
+    VMs to kill instead of fencing the whole node; a pure decision
+    core (dead-poll counting, kill margin, kill timeout, liveness
+    feedback) drives the actions and only the VMs whose disks live on
+    the failed maps are killed, with a checked SIGKILL guarded by the
+    QEMU start time
+  * Discovery resolves each VM's disks through the PVE storage
+    configuration (storage.cfg / the API's storage list) instead of
+    the old lsblk/VG-name heuristics; known disk formats (rbd, zfspool,
+    dir, by-id symlinks) are handled and unprotected disks are reported
+  * The daemon polls the QEMU PID directory: a VM appearing or changing
+    triggers an immediate discovery re-run; failed discovery keeps the
+    last successful result and retries with exponential backoff
+  * New CLI options: --kill-margin (5 s), --kill-timeout (30 s),
+    --qemu-pid-dir, --proc-root, --sys-root with the matching
+    PVE_SAN_KILL_MARGIN, PVE_SAN_KILL_TIMEOUT, PVE_SAN_QEMU_PID_DIR,
+    PVE_SAN_PROC_ROOT and PVE_SAN_SYS_ROOT environment variables;
+    --node-name is required (no hostname fallback) and PVE_SAN_NODE_NAME
+    works without it being set on the command line
+  * Removed: --target-wwids, --debug and the old node-wide fencer
+    (Fencer, discover_in_use_mpaths, is_map_dead, check_maps_config);
+    multipath config policy findings (no_path_retry "queue",
+    fast_io_fail_tmo, dev_loss_tmo) replace the old startup validation
+  * The status file reports per-map and per-VM issues, discovery health
+    and the daemon poll interval; the multipathd config is re-read on
+    every discovery cycle
+  * Bump every workspace crate to 0.4.0
+
+ -- Bernd Zeimetz <bernd@bzed.de>  Mon, 07 Dec 2026 12:00:00 +0200
+
 pve-san-fenced (0.3.0) unstable; urgency=medium
 
   * Add pve-san-capture, a read-only tool for test nodes that records
