@@ -76,8 +76,11 @@ pub async fn kill_checked(
 /// The liveness state of the process of `process`: the state letter of
 /// `/proc/<pid>/stat` mapped to [`Liveness`].
 ///
-/// `Z` maps to [`Liveness::Zombie`], any other existing process to
-/// [`Liveness::Alive`], a vanished PID to [`Liveness::Gone`]; a `stat` read
+/// A process whose start time differs from the recorded one is another
+/// instance on a reused PID and maps to [`Liveness::Changed`] (the killed
+/// instance is gone). For the recorded instance, `Z` maps to
+/// [`Liveness::Zombie`] and any other state to [`Liveness::Alive`]; a
+/// vanished PID is [`Liveness::Gone`]; a `stat` read
 /// that does not complete within `timeout` yields [`Liveness::TimedOut`],
 /// which the core counts as still alive (the episode keeps being checked).
 #[tracing::instrument(
@@ -86,20 +89,17 @@ pub async fn kill_checked(
 )]
 pub async fn liveness(proc_root: &Path, process: QemuProcess, timeout: Duration) -> Liveness {
     let root = proc_root.to_path_buf();
+    let recorded = process.start_time;
     let state = tokio::task::spawn_blocking(move || {
-        match libpve_san::proc_start_time(&root, process.pid) {
-            // The daemon's QEMU processes are its children or on the same
-            // host; any state but `Z` means still running.
-            Ok(Some((_, state))) => Ok(Some(state)),
-            Ok(None) => Ok(None),
-            Err(e) => {
-                tracing::warn!(pid = process.pid, error = %e, "liveness read failed");
-                Err(e)
-            }
-        }
+        libpve_san::proc_start_time(&root, process.pid).inspect_err(|e| {
+            tracing::warn!(pid = process.pid, error = %e, "liveness read failed");
+        })
     });
     match timed_out(state, timeout, "liveness").await {
-        Some(Ok(Some('Z'))) => Liveness::Zombie,
+        // A different start time is a new process on a reused PID: the
+        // killed instance is gone.
+        Some(Ok(Some((start_time, _)))) if start_time != recorded => Liveness::Changed,
+        Some(Ok(Some((_, 'Z')))) => Liveness::Zombie,
         Some(Ok(Some(_))) => Liveness::Alive,
         Some(Ok(None)) => Liveness::Gone,
         // No answer within the timeout: the core keeps the episode pinned,
@@ -216,6 +216,26 @@ mod tests {
         assert_eq!(outcome, KillOutcome::StartTimeChanged);
         // The process was not signalled and is still running.
         assert!(child.try_wait().unwrap().is_none());
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[tokio::test]
+    async fn reused_pid_is_changed() {
+        let mut child = victim();
+        let pid = child.id();
+        // The PID now belongs to another instance than the killed one: it
+        // must never count as the killed VM still running.
+        let process = QemuProcess {
+            pid,
+            start_time: start_time(pid) + 1,
+        };
+
+        assert_eq!(
+            liveness(Path::new("/proc"), process, Duration::from_secs(5)).await,
+            Liveness::Changed
+        );
 
         child.kill().unwrap();
         child.wait().unwrap();
