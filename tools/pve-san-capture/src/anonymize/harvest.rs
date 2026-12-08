@@ -109,6 +109,20 @@ pub(crate) fn harvest_vm_config(anon: &mut Anonymizer, json: &[u8]) {
     }
 }
 
+/// `pvesh get /storage`: storage IDs, volume group names and thin pools.
+///
+/// The storage configuration is the authoritative source of the names used in
+/// VM disk specs (`<storage id>:<volume>`); learning them here catches the
+/// values even when no VM configuration is recorded.
+pub(crate) fn harvest_storage(anon: &mut Anonymizer, json: &[u8]) {
+    let Some(doc) = parse(json) else { return };
+    for entry in doc.as_array().into_iter().flatten() {
+        learn_str(anon, ValueKind::StorageId, &entry["storage"]);
+        learn_str(anon, ValueKind::VgName, &entry["vgname"]);
+        learn_str(anon, ValueKind::LvName, &entry["thinpool"]);
+    }
+}
+
 /// `pvesh get /nodes`: cluster node names.
 pub(crate) fn harvest_nodes(anon: &mut Anonymizer, json: &[u8]) {
     let Some(doc) = parse(json) else { return };
@@ -302,5 +316,30 @@ mod tests {
             anonymized(&mut anon, b"pvehost1 web stor-a vm-1-disk-0 SN12345 XSG1 abc-uuid"),
             "pve001 test-vm-001 san-storage-01 lv-0001 SERIAL000001 PRODUCT01 00000000-0000-0000-0000-000000000001"
         );
+    }
+
+    #[test]
+    fn harvests_storage_config() {
+        // `pvesh get /storage`: storage IDs, volume group names and thin pools.
+        // The ignored words (`local`, `local-lvm`, `pve`, `data`) are not learned,
+        // so the first learned value of each kind gets the first placeholder.
+        let json = br#"[
+            {"storage": "local", "type": "dir", "path": "/var/lib/vz"},
+            {"storage": "local-lvm", "type": "lvmthin", "vgname": "pve", "thinpool": "data"},
+            {"storage": "prod-san", "type": "lvm", "vgname": "vg_prod", "content": "images"},
+            {"storage": "fast-pool", "type": "lvmthin", "vgname": "vg_fast", "thinpool": "fast-thin"}
+        ]"#;
+        let mut anon = Anonymizer::new();
+        harvest_storage(&mut anon, json);
+        let out = anonymized(&mut anon, json);
+        for original in ["prod-san", "vg_prod", "fast-pool", "vg_fast", "fast-thin"] {
+            assert!(!out.contains(original), "{original} leaked in {out}");
+        }
+        let value: serde_json::Value = serde_json::from_str(&out).expect("still JSON");
+        assert_eq!(value[2]["storage"], "san-storage-01");
+        assert_eq!(value[2]["vgname"], "vg-san-01");
+        assert_eq!(value[3]["storage"], "san-storage-02");
+        assert_eq!(value[3]["vgname"], "vg-san-02");
+        assert_eq!(value[3]["thinpool"], "lv-0001");
     }
 }

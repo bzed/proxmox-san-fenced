@@ -205,6 +205,13 @@ pub(crate) fn baseline_sources(cli: &Cli, vmids: &[u64]) -> Vec<Source> {
 
     sources.push(pvesh(cli, "pvesh_nodes", "/nodes"));
     sources.push(pvesh(cli, "pvesh_qemu", &format!("/nodes/{node}/qemu")));
+    sources.push(pvesh(cli, "pvesh_storage", "/storage"));
+    sources.push(read_files(
+        "storage_cfg",
+        "conf",
+        Layout::SingleFile,
+        vec![PathBuf::from("/etc/pve/storage.cfg")],
+    ));
     for vmid in vmids {
         sources.push(pvesh(
             cli,

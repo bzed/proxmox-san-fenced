@@ -19,7 +19,7 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -66,8 +66,15 @@ fn pve_san_query_path() -> PathBuf {
 
 static RUN_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// Run pve-san-query with pvesh-mock in PATH
+/// Run pve-san-query with pvesh-mock in PATH.
 fn run_pve_san_query(args: &[&str]) -> Vec<u8> {
+    run_pve_san_query_in(args, &test_data_dir(), None)
+}
+
+/// Run pve-san-query with pvesh-mock in PATH, pointing the tool at a custom
+/// test-data directory and, optionally, a custom sysfs root (so the device
+/// topology of a generated fixture is used instead of the real `/sys`).
+fn run_pve_san_query_in(args: &[&str], data_dir: &Path, sys_root: Option<&Path>) -> Vec<u8> {
     let _lock = TEST_MUTEX.lock().unwrap();
     let count = RUN_COUNTER.fetch_add(1, Ordering::SeqCst);
     let unique_temp = env::temp_dir().join(format!(
@@ -91,11 +98,18 @@ fn run_pve_san_query(args: &[&str]) -> Vec<u8> {
         // Set PATH to include temp dir with our mock pvesh
         let path = env::var_os("PATH").unwrap();
         let new_path = format!("{}:{}", unique_temp.display(), path.to_string_lossy());
-        let _guard = EnvGuard::new(&["PATH", "PVE_SAN_TEST_DATA_DIR"]);
+        let mut guard_keys = vec!["PATH", "PVE_SAN_TEST_DATA_DIR"];
+        if sys_root.is_some() {
+            guard_keys.push("PVE_SAN_SYS_PATH");
+        }
+        let _guard = EnvGuard::new(&guard_keys);
         env::set_var("PATH", new_path);
 
         // Set environment variable for pvesh-mock
-        env::set_var("PVE_SAN_TEST_DATA_DIR", test_data_dir());
+        env::set_var("PVE_SAN_TEST_DATA_DIR", data_dir);
+        if let Some(sys_root) = sys_root {
+            env::set_var("PVE_SAN_SYS_PATH", sys_root);
+        }
 
         // Run pve-san-query
         let output = Command::new(pve_san_query_path())
@@ -112,9 +126,31 @@ fn run_pve_san_query(args: &[&str]) -> Vec<u8> {
 
     #[cfg(not(unix))]
     {
+        let _ = (data_dir, sys_root);
         // On non-Unix systems, we can't use a script wrapper
         // Return empty for now
         vec![]
+    }
+}
+
+/// Writes a minimal sysfs `block` tree: one directory per device under
+/// `sys_root/block/<kernel_name>/` with a `dm/name` file holding the mapped
+/// name, an optional `dm/uuid` file and optional `slaves` entries (as plain
+/// files, which is all the device-mapper resolution needs).
+fn write_dm_sysfs(sys_root: &Path, devices: &[(&str, &str, Option<&str>, &[&str])]) {
+    for (kernel_name, mapped_name, uuid, slaves) in devices {
+        let dm_dir = sys_root.join("block").join(kernel_name);
+        fs::create_dir_all(dm_dir.join("dm")).unwrap();
+        fs::write(dm_dir.join("dm").join("name"), format!("{mapped_name}\n")).unwrap();
+        if let Some(uuid) = uuid {
+            fs::write(dm_dir.join("dm").join("uuid"), format!("{uuid}\n")).unwrap();
+        }
+        if !slaves.is_empty() {
+            fs::create_dir_all(dm_dir.join("slaves")).unwrap();
+            for slave in *slaves {
+                fs::write(dm_dir.join("slaves").join(slave), "").unwrap();
+            }
+        }
     }
 }
 
@@ -331,6 +367,75 @@ fn test_pve_san_query_no_node_pvesh_fails() {
             "pve-san-query should fail when node is omitted in pvesh mode"
         );
     }
+}
+
+#[test]
+fn query_reports_unprotected_reason() {
+    // A VM whose disk lives on an LVM-thin pool that reaches a multipath map
+    // is reported, but never protected: the output must carry the reason.
+    // No test-level lock: `run_pve_san_query_in` takes `TEST_MUTEX` itself and
+    // the fixture below uses a uniquely named directory, so nothing here
+    // needs serializing against the other tests.
+    let root = env::temp_dir().join(format!(
+        "pve-san-query-thin-{}-{}",
+        std::process::id(),
+        RUN_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    fs::create_dir_all(root.join("pvesh/get_nodes/config")).unwrap();
+    fs::create_dir_all(root.join("sys/block")).unwrap();
+
+    // Storage configuration: `local` is a dir, `local-lvm` an LVM-thin pool
+    // on the VG `pve`.
+    fs::write(
+        root.join("pvesh/storage.json"),
+        r#"[{"storage": "local", "type": "dir"},
+            {"storage": "local-lvm", "type": "lvmthin", "vgname": "pve", "thinpool": "data"}]"#,
+    )
+    .unwrap();
+    // One running VM whose only disk lives on the thin pool.
+    fs::write(
+        root.join("pvesh/get_nodes/pve001_qemu.json"),
+        r#"[{"name": "test-vm", "status": "running", "vmid": 101}]"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("pvesh/get_nodes/config/101.json"),
+        r#"{"name": "test-vm", "scsi0": "local-lvm:vm-101-disk-0,size=10G"}"#,
+    )
+    .unwrap();
+    // sysfs: dm-1 is the thin volume, stacked on the multipath map dm-0.
+    write_dm_sysfs(
+        &root.join("sys"),
+        &[
+            (
+                "dm-0",
+                "mpatha",
+                Some("mpath-360000000000000000000000000000001"),
+                &[],
+            ),
+            ("dm-1", "pve-vm--101--disk--0", None, &["dm-0"]),
+        ],
+    );
+
+    let output = run_pve_san_query_in(
+        &["--node", "pve001", "--mode", "pvesh"],
+        &root.join("pvesh"),
+        Some(&root.join("sys")),
+    );
+    fs::remove_dir_all(&root).ok();
+
+    let json_output = String::from_utf8(output).expect("Output should be valid UTF-8");
+    let data: serde_json::Value =
+        serde_json::from_str(&json_output).expect("Output should be valid JSON");
+    let vms = data["vms"].as_array().expect("vms should be an array");
+    assert_eq!(vms.len(), 1, "exactly one running VM expected");
+    assert_eq!(vms[0]["vmid"], 101);
+    assert_eq!(vms[0]["protected"], false, "thin VM must not be protected");
+    assert_eq!(
+        vms[0]["reason"], "lvm-thin on multipath",
+        "unexpected reason: {}",
+        vms[0]["reason"]
+    );
 }
 
 struct EnvGuard {

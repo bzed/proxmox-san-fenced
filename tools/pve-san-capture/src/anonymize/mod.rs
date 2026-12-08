@@ -17,7 +17,7 @@ mod scrub;
 
 pub(crate) use harvest::{
     harvest_lvm, harvest_maps, harvest_nodes, harvest_pvesh_qemu, harvest_san_query,
-    harvest_sysfs_files, harvest_vm_config,
+    harvest_storage, harvest_sysfs_files, harvest_vm_config,
 };
 use scrub::Scrubber;
 

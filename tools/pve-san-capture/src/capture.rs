@@ -16,7 +16,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::anonymize::{
     harvest_lvm, harvest_maps, harvest_nodes, harvest_pvesh_qemu, harvest_san_query,
-    harvest_sysfs_files, harvest_vm_config, Anonymizer, ValueKind,
+    harvest_storage, harvest_sysfs_files, harvest_vm_config, Anonymizer, ValueKind,
 };
 use crate::cli::Cli;
 use crate::events::{EventDeriver, TimedEvent};
@@ -133,6 +133,7 @@ impl Recorder<'_> {
             "show_maps_json" => harvest_maps(anon, stdout),
             "pvesh_nodes" => harvest_nodes(anon, stdout),
             "pvesh_qemu" => harvest_pvesh_qemu(anon, stdout),
+            "pvesh_storage" => harvest_storage(anon, stdout),
             "vgs_json" | "lvs_json" => harvest_lvm(anon, stdout),
             "pve_san_query" => harvest_san_query(anon, stdout),
             "sys" => {

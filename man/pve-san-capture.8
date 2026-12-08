@@ -120,6 +120,10 @@ array vendor/product/revision are replaced by stable placeholders in the
 style of \fBtest-data/\fR. Values that are not known in advance are caught by
 pattern scrubbers. The mapping exists in memory only.
 .PP
+The baseline records the PVE storage configuration from \fBpvesh get /storage\fR
+and from \fB/etc/pve/storage.cfg\fR; its storage IDs, volume group names and
+thin pool names are learned and anonymized like the other names.
+.PP
 Kept as they are: map names (\fBmpatha\fR), VMIDs, PIDs, dm and sd device
 names, kernel and package versions.
 .PP

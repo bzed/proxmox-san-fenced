@@ -31,6 +31,8 @@ exists, so some tests use synthetic data. Captures made with
 
 - `harvests_lvm_report` (`anonymize/harvest.rs`): there is no capture of
   `vgs`/`lvs --reportformat json`; the report is written inline in the test.
+- `harvests_storage_config` (`anonymize/harvest.rs`): there is no capture of
+  `pvesh get /storage`; the storage configuration is written inline in the test.
 - `baseline_sources_cover_spec` (`sources.rs`) and the end-to-end tests in
   `tools/pve-san-capture/tests/capture_test.rs`: there is no capture of
   `/sys/class/fc_host` or `/sys/class/fc_remote_ports`; the tests build small
@@ -67,5 +69,7 @@ VM configs (`local`, `storage-nvme-001`, `local-lvm`, `storage-pool-001`,
   `raw_mapper_disk_is_warned`, `pid_with_wrong_cmdline_is_not_protected`,
   `missing_pid_file_is_not_protected`, `test_wwid_named_map_detection`,
   `test_library_with_mock_parse_vm_104`, `test_library_sys_traversal_mode`,
-  `test_library_local_files_mode`) and the daemon test
-  `test_integration_disappeared_paths_fencing`.
+  `test_library_local_files_mode`), the daemon test
+  `test_integration_disappeared_paths_fencing` and the pve-san-query test
+  `query_reports_unprotected_reason` (which generates its own storage
+  configuration fixture inline).

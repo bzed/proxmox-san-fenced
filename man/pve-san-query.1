@@ -11,6 +11,34 @@ pve-san-query \- Query Proxmox VE hosts for SAN/FC storage information
 .SH DESCRIPTION
 .B pve-san-query
 is a command-line tool that retrieves details of running virtual machines, their configured disks, and underlying device-mapper block devices from a Proxmox VE node. The output is structured and returned as a JSON object.
+.PP
+Each VM entry also reports whether it is protected by multipath and, if not,
+why, so the output can be used to check the fencing decision without running
+the daemon.
+.SH OUTPUT
+The JSON object has a
+.B node
+field, a
+.B vms
+array and optional
+.B block_devices
+and
+.B multipath_devices
+fields. Each VM entry carries a
+.B protected
+flag and a
+.B reason
+string:
+.TP
+.B protected
+True when at least one disk of the VM is a thick LVM volume whose device chain
+reaches a multipath map and the QEMU process of the VM is running; only such a
+VM is protected by the fencer.
+.TP
+.B reason
+Why the VM is not protected, e.g.\&
+.BR lvm-thin " on multipath (the disk lives on an LVM-thin pool), a non-LVM
+disk on multipath, or a missing QEMU process. Null when the VM is protected.
 .SH OPTIONS
 .TP
 .BI \-n ", " \-\-node " name"
