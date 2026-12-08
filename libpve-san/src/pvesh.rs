@@ -10,11 +10,48 @@
 //! the Free Software Foundation, either version 3 of the License, or
 //! (at your option) any later version.
 
-use crate::{PveMode, PveSanClient, PveSanError, PveSanResult};
+use crate::{
+    parse_storage_cfg, parse_storage_json, PveMode, PveSanClient, PveSanError, PveSanResult,
+    StorageDef,
+};
 use std::collections::HashMap;
 use std::process::Stdio;
 
 impl PveSanClient {
+    /// Returns the PVE storage configuration of this node.
+    ///
+    /// In [`PveMode::Pvesh`] mode this runs `pvesh get /storage
+    /// --output-format json`; in [`PveMode::LocalFiles`] mode it reads
+    /// `/etc/pve/storage.cfg` (or the file next to the test data directory
+    /// override). The query uses the same pvesh invocation as the other
+    /// queries, including its error handling.
+    #[tracing::instrument(skip(self))]
+    pub async fn list_storage(&self) -> PveSanResult<Vec<StorageDef>> {
+        match self.config.mode {
+            PveMode::Pvesh => {
+                let json = self.run_pvesh_get("/storage").await?;
+                parse_storage_json(&json)
+            }
+            PveMode::LocalFiles => {
+                let path = std::env::var("PVE_SAN_TEST_DATA_DIR")
+                    .ok()
+                    .and_then(|test_dir| {
+                        std::path::Path::new(&test_dir)
+                            .parent()
+                            .map(|p| p.join("pve").join("storage.cfg"))
+                    })
+                    .unwrap_or_else(|| std::path::PathBuf::from("/etc/pve/storage.cfg"));
+                let text = std::fs::read_to_string(&path).map_err(|e| {
+                    PveSanError::StorageConfigError(format!(
+                        "Failed to read {}: {e}",
+                        path.display()
+                    ))
+                })?;
+                parse_storage_cfg(&text)
+            }
+        }
+    }
+
     #[tracing::instrument(skip(self))]
     pub(crate) async fn list_running_vms(&self) -> PveSanResult<Vec<(u64, String)>> {
         match self.config.mode {

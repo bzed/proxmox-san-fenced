@@ -41,3 +41,18 @@ exists, so some tests use synthetic data. Captures made with
 - The end-to-end tests: `pvesh-mock` has no `get /nodes` capture, so the
   `pvesh_nodes` probe fails there; the `test-data` names are already
   placeholder-style, so the tests check tags and identifiers instead of names.
+
+## PVE storage configuration
+
+No capture contains the PVE storage configuration (`pvesh get /storage` or
+`/etc/pve/storage.cfg`) yet. The fixtures
+`libpve-san/tests/fixtures/storage-lab.json` and
+`libpve-san/tests/fixtures/storage-lab.cfg` are hand-written to describe
+the iSCSI lab with the anonymized names of the capture: `san-storage-01`
+(type `lvm`, VG `vg-san-01`), `local` (type `dir`) and `local-lvm`
+(type `lvmthin`, VG `pve`, thin pool `data`). They stand in for the real
+configuration until a capture records one.
+
+- Affected tests: `parses_storage_json`, `parses_storage_cfg`,
+  `lvm_without_vgname_is_an_error` and `unknown_type_is_other`
+  (libpve-san, `src/storage.rs`).

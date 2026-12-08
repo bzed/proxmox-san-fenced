@@ -6,6 +6,7 @@
 //! Usage:
 //!   pvesh-mock ls /nodes/pve001/qemu --output-format json
 //!   pvesh-mock get /nodes/pve001/qemu/104/config --output-format json
+//!   pvesh-mock get /storage --output-format json
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -148,6 +149,7 @@ fn main() {
             // Get VM config
             handle_get_vm_config(vmid, &test_data_dir)
         }
+        (CommandType::Get, ["storage"]) => handle_get_storage(&test_data_dir),
         _ => {
             eprintln!(
                 "Error: Unsupported path for command: {:?}/{:?} ({:?})",
@@ -232,4 +234,10 @@ fn handle_get_vm_config(vmid: &str, test_data_dir: &std::path::Path) -> Option<S
     }
 
     None
+}
+
+fn handle_get_storage(test_data_dir: &std::path::Path) -> Option<String> {
+    // Serve the storage configuration from storage.json in the data dir
+    let filepath = test_data_dir.join("storage.json");
+    fs::read_to_string(&filepath).ok()
 }

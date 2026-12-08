@@ -27,12 +27,14 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 pub(crate) mod pvesh;
+mod storage;
 pub(crate) mod sysfs;
 
 mod model;
 
 pub use model::{BlockDeviceInfo, SanStorageInfo, VmDisk, VmInfo};
 use model::{LsblkDevice, LsblkOutput};
+pub use storage::{parse_storage_cfg, parse_storage_json, StorageDef, StorageKind};
 pub use sysfs::MpathDetector;
 
 /// Custom error type for the library
@@ -49,6 +51,9 @@ pub enum PveSanError {
 
     #[error("Failed to parse VM config: {0}")]
     ConfigParseError(String),
+
+    #[error("Failed to parse storage configuration: {0}")]
+    StorageConfigError(String),
 
     #[error("Failed to parse pvesh JSON output: {0}")]
     JsonParseError(String),
