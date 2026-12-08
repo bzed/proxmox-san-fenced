@@ -27,10 +27,14 @@ fn get_bin_path(name: &str) -> std::path::PathBuf {
     path.join(name)
 }
 
+pub mod capture_replay;
 pub mod config;
 pub mod fencing;
 pub mod status;
 
+pub use crate::capture_replay::{
+    observations_from_capture, replay_capture, replay_observations, TimedObservation,
+};
 pub(crate) use crate::fencing::map_matches_active_lun;
 pub use crate::fencing::{parse_multipathd_response, MultipathMap};
 #[cfg(test)]

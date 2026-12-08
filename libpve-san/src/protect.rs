@@ -42,7 +42,7 @@ use log::warn;
 
 use crate::mountinfo;
 use crate::qemu_pid::{read_qemu_process, QemuProcess};
-use crate::storage::StorageKind;
+use crate::storage::{StorageDef, StorageKind};
 use crate::sysfs;
 use crate::sysfs::MpathDetector;
 use crate::{PveSanClient, PveSanResult, VmDisk};
@@ -345,11 +345,28 @@ impl PveSanClient {
         HashMap<String, Vec<String>>,
         Vec<DiscoveryWarning>,
     )> {
-        let storages: HashMap<String, StorageKind> = self
-            .list_storage()
-            .await?
-            .into_iter()
-            .map(|def| (def.id, def.kind))
+        let storages = self.list_storage().await?;
+        self.resolve_running_vms_with(detector, paths, &storages)
+            .await
+    }
+
+    /// [`PveSanClient::resolve_running_vms`] with an explicit storage
+    /// configuration; `storages` replaces the `pvesh`/local-files query, so
+    /// callers that already hold the definitions (tests, capture replay) do
+    /// not have to re-derive them.
+    pub(crate) async fn resolve_running_vms_with(
+        &self,
+        detector: &MpathDetector,
+        paths: &HostPaths,
+        storage_defs: &[StorageDef],
+    ) -> PveSanResult<(
+        Vec<ResolvedVm>,
+        HashMap<String, Vec<String>>,
+        Vec<DiscoveryWarning>,
+    )> {
+        let storages: HashMap<String, StorageKind> = storage_defs
+            .iter()
+            .map(|def| (def.id.clone(), def.kind.clone()))
             .collect();
         let dm_maps = scan_dm_maps(&paths.sys_root, detector);
 
@@ -439,7 +456,24 @@ impl PveSanClient {
         detector: &MpathDetector,
         paths: &HostPaths,
     ) -> PveSanResult<Discovery> {
-        let (vms, _, warnings) = self.resolve_running_vms(detector, paths).await?;
+        let storages = self.list_storage().await?;
+        self.discover_with_storages(detector, paths, &storages)
+            .await
+    }
+
+    /// [`PveSanClient::discover`] with an explicit storage configuration;
+    /// `storages` replaces the `pvesh`/local-files query, so callers that
+    /// already hold the definitions (tests, capture replay) do not have to
+    /// re-derive them from the host.
+    pub async fn discover_with_storages(
+        &self,
+        detector: &MpathDetector,
+        paths: &HostPaths,
+        storage_defs: &[StorageDef],
+    ) -> PveSanResult<Discovery> {
+        let (vms, _, warnings) = self
+            .resolve_running_vms_with(detector, paths, storage_defs)
+            .await?;
 
         let mut protected_vms = Vec::new();
         let mut warnings = warnings;

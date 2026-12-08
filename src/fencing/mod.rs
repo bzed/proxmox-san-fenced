@@ -24,7 +24,7 @@ mod map;
 mod pid_watch;
 mod policy;
 #[cfg(test)]
-mod testutil;
+pub(crate) mod testutil;
 mod trigger;
 mod types;
 

@@ -67,11 +67,11 @@ copy of a storage configuration in `test-data/`.
   `missing_pid_file_is_not_protected` (which copy the fixture into their
   data directory).
 - `iscsi-lab-storage.cfg` (`tests/fixtures/`): a copy of
-  `libpve-san/tests/fixtures/storage-lab.cfg` for the capture replay test
-  `tests/capture_replay_test.rs`, which replays the iSCSI lab captures
-  through the fencing core. The replay constructs the discovery against the
-  capture's baseline files, so it needs the storage configuration in the
-  local-files form pointed at by `PVE_SAN_STORAGE_CFG`; the capture does not
+  `libpve-san/tests/fixtures/storage-lab.cfg` for the capture replay module
+  `src/capture_replay.rs`, which replays the iSCSI lab captures through the
+  fencing core. The replay constructs the discovery against the capture's
+  baseline files and takes the storage definitions as a parameter, so the
+  fixture is parsed by the tests and injected directly; the capture does not
   contain a storage configuration, so the fixture stands in for it.
 - `storage-capture.json` and `storage-capture.cfg`: the storage configuration
   of the anonymized pvesh capture: they declare the storage IDs used by the
