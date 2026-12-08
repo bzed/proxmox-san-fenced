@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn cmdline_must_continue_id_and_vmid() {
+    fn cmdline_must_contain_id_and_vmid() {
         assert!(cmdline_has_vm_id(b"-id\x00100\x00kvm\x00", 100));
         assert!(!cmdline_has_vm_id(b"-id\x00999\x00kvm\x00", 100));
         assert!(!cmdline_has_vm_id(b"sleep\x00600\x00", 100));
