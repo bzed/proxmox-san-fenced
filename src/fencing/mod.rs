@@ -19,6 +19,8 @@
 mod core;
 mod kills;
 mod map;
+mod pid_watch;
+mod policy;
 mod trigger;
 mod types;
 
