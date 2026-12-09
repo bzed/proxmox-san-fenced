@@ -1,6 +1,6 @@
 #!/bin/bash
 # Drive one capture scenario of RUNBOOK.md from the host.
-# usage: run-scenario.sh <1-19>
+# usage: run-scenario.sh <1-21>
 # Runs as the normal user on the host, never needs root here. Results end up
 # in <lab dir>/captures/<run dir>/ with operator-actions.log and
 # iscsi-sessions.log added next to the pve-san-capture output.
@@ -43,6 +43,9 @@ all_links_up() {
 # prepare <multipath.conf variant>
 prepare() {
 	all_links_up
+	# The variant from this checkout, so a variant added after 40-storage.sh
+	# is available on the node too.
+	pve "mkdir -p /root/mpconf && cat > /root/mpconf/$1.conf" <"$LAB_SRC_DIR/mpconf/$1.conf"
 	pve "cp /root/mpconf/$1.conf /etc/multipath.conf && multipathd reconfigure >/dev/null"
 	log_action "multipath.conf variant $1 installed, multipathd reconfigured"
 	local i
@@ -340,8 +343,32 @@ case "${1:-}" in
 	at 120; stop_fenced
 	finish 300
 	;;
+20)
+	# The PR #1 test case: the maintainer's multipath.conf (no_path_retry 15,
+	# dev_loss_tmo 30, fast_io_fail_tmo 5, find_multipaths strict,
+	# group_by_prio) with the daemon live: the map queues for 75 s, then the
+	# daemon kills the test VM.
+	prepare pr1
+	start_capture fenced-pr1-all-paths-kill-off --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 200; link target a up; link target b up
+	at 240; stop_fenced
+	finish 480
+	;;
+21)
+	# The PR #1 multipath.conf with the paths back after 25 s, inside the
+	# 75 s queueing window: nothing may be killed.
+	prepare pr1
+	start_capture fenced-pr1-all-paths-recover --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 45; link target a up; link target b up
+	at 120; stop_fenced
+	finish 300
+	;;
 *)
-	echo "usage: $0 <1-19>" >&2
+	echo "usage: $0 <1-21>" >&2
 	exit 2
 	;;
 esac

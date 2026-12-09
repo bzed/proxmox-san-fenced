@@ -128,7 +128,7 @@ Check the result on the node: `./lssh pve 'multipathd show topology; iscsiadm -m
 ## Running scenarios and fetching results
 
 ```sh
-./run-scenario.sh <1-19>
+./run-scenario.sh <1-21>
 ```
 
 The driver runs on the host: it brings all links up, installs the
@@ -149,7 +149,7 @@ does), let the capture settle, and the next run restarts VM 100 (`qm start`).
 Recorded sets go to `test-data/captures/`, one directory per session with a
 `README.md` that lists the runs, their timelines and how they cover the
 "Required test data" items. `test-data/captures/iscsi-lab-2026-12-07/` is
-the first set, `iscsi-lab-2026-12-09/` holds scenarios 16-19.
+the first set, `iscsi-lab-2026-12-09/` holds scenarios 16-21.
 The files the driver adds (`operator-actions.log`, `iscsi-sessions.log`,
 `iscsiadm-session-P3.txt`, `capture-stdout.log`) are not anonymized; they only
 contain lab names and addresses.
@@ -180,6 +180,8 @@ Common capture options: `--interval 1 --slow-interval 5 --probe-timeout 30`.
 | 17 | fenced-fail-all-paths | fail | t=20 cut A+B, t=120 restore, `pve-san-fenced` **live**; daemon stopped at t=160 | daemon |
 | 18 | fenced-queue-kill-dead | queue | t=20 cut A+B, t=150 restore, `pve-san-fenced` in **test mode** (live would reset the node); daemon stopped at t=190 | no (logged) |
 | 19 | fenced-all-paths-recover | recommended | like 2, `pve-san-fenced` **live**, nothing may be killed; daemon stopped at t=120 | no |
+| 20 | fenced-pr1-all-paths-kill-off | pr1 | like 16 with the PR #1 `multipath.conf` (`no_path_retry 15`: 75 s queueing) | daemon |
+| 21 | fenced-pr1-all-paths-recover | pr1 | like 19 with the PR #1 `multipath.conf` | no |
 
 Scenarios 11-13 compare shorter device timeouts. They set `fast_io_fail_tmo 2`
 in the `devices` entry; multipathd applies it to iSCSI as the session
@@ -192,7 +194,7 @@ for the run, so `vgs` sees the iSCSI path devices too, and restore it on exit.
 `operator-actions.log` records the effective values (`ping_tmo`, `recv_tmo`,
 `recovery_tmo`, the filter and `pvs`).
 
-Scenarios 16-19 run `pve-san-fenced` (defaults, `RUST_LOG=info`) next to the
+Scenarios 16-21 run `pve-san-fenced` (defaults, `RUST_LOG=info`) next to the
 capture with `--record-dir /root/captures/<scenario>.fenced/recording` and
 `--status-file /root/captures/<scenario>.fenced/status`; the driver logs the
 daemon's start and, before stopping it with SIGTERM, the exit code and
@@ -211,8 +213,12 @@ configuration in `test-data` (a `HUAWEI XSG1` device entry), the variants set
 `no_path_retry` in a user `devices` entry for vendor `LIO-ORG`, not in
 `defaults`: `recommended` (12, `polling_interval 5` in defaults), `queue`,
 `fail`, `features` (recommended + `overrides { features "1 queue_if_no_path" }`),
-`qwd` (recommended + `queue_without_daemon yes`), and `fastio2` and
-`fastio2-fail` (recommended and fail, each with `fast_io_fail_tmo 2`). The
+`qwd` (recommended + `queue_without_daemon yes`), `fastio2` and
+`fastio2-fail` (recommended and fail, each with `fast_io_fail_tmo 2`), and
+`pr1` (the PR #1 review test case: a production-style configuration with
+`find_multipaths "strict"`, `group_by_prio`, `no_path_retry 15`,
+`dev_loss_tmo 30` and `fast_io_fail_tmo 5`). `run-scenario.sh` copies the
+variant from the checkout to the node before installing it. The
 `blacklist` must be multi-line: the one-line form makes multipath.conf fail to
 parse.
 
