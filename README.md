@@ -20,6 +20,7 @@ The project consists of the following components:
 - **`pve-san-query` (Tool)**: A CLI tool to inspect the local Proxmox node's VM storage mappings in JSON format.
 - **`mpath-query` (Tool)**: A CLI tool that queries `multipathd` using commands like `show maps json` or `show config`.
 - **`pve-san-capture` (Tool)**: A test-node tool that records multipathd, FC, QEMU, pvesh, LVM and journal data during an externally cut FC outage (optionally killing one named PID) and writes anonymized files suitable for `test-data/`.
+- **`pve-san-replay` (Tool)**: A CLI tool that replays the decision recordings of `--record-dir` through a fresh decision core, exports an anonymized recording for `test-data/`, and converts `pve-san-capture` runs into the same record format.
 - **`mpath-mockd` (Mock Tool)**: A mock socket daemon used in tests to simulate `multipathd` behaviour.
 - **`pvesh-mock` (Mock Tool)**: A mock executable used in tests to simulate `pvesh` output.
 

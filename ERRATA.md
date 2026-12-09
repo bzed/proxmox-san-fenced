@@ -74,7 +74,11 @@ copy of a storage configuration in `test-data/`.
   fencing core. The replay constructs the discovery against the capture's
   baseline files and takes the storage definitions as a parameter, so the
   fixture is parsed by the tests and injected directly; the capture does not
-  contain a storage configuration, so the fixture stands in for it.
+  contain a storage configuration, so the fixture stands in for it. The same
+  fixture is reused by `recording_from_capture` (`src/record/replay.rs`) and
+  by the `from-capture` test of the `pve-san-replay` CLI
+  (`tools/pve-san-replay/tests/replay_test.rs`), which convert the lab
+  capture into a recording tree.
 - `storage-capture.json` and `storage-capture.cfg`: the storage configuration
   of the anonymized pvesh capture: they declare the storage IDs used by the
   captured VM configs (`local`, `storage-nvme-001`, `local-lvm`,

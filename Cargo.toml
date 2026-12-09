@@ -29,6 +29,7 @@ members = [
     "tools/pve-san-query",
     "tools/pvesh-mock",
     "tools/pve-san-capture",
+    "tools/pve-san-replay",
 ]
 resolver = "2"
 

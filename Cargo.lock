@@ -362,6 +362,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pve-san-replay"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "libpve-san",
+ "libsan-anonymize",
+ "pve-san-fenced",
+ "serde_json",
+]
+
+[[package]]
 name = "pvesh-mock"
 version = "0.4.0"
 dependencies = [

@@ -69,12 +69,24 @@ pub fn observations_from_capture(
     let mut observations: Vec<TimedObservation> = Vec::new();
     observations.push(TimedObservation {
         t_ms: 0,
-        observation: Observation::Config(config_from_capture(run_dir)?),
+        observation: Observation::Config(config_from_capture(run_dir)?.0),
     });
     observations.push(TimedObservation {
         t_ms: 0,
         observation: Observation::Discovery(Ok(discovery_from_capture(run_dir, storage)?)),
     });
+    for (t_ms, path) in sample_files(run_dir)? {
+        observations.push(TimedObservation {
+            t_ms,
+            observation: Observation::Maps(Ok(maps_from_file(&path)?)),
+        });
+    }
+    Ok(observations)
+}
+
+/// The `show maps json` sample files of a run, as `(t_ms, path)` pairs
+/// sorted by time.
+pub(crate) fn sample_files(run_dir: &Path) -> Result<Vec<(u64, PathBuf)>, String> {
     let dir = run_dir.join("samples").join("show_maps_json");
     let mut samples: Vec<(u64, PathBuf)> = std::fs::read_dir(&dir)
         .map_err(|e| format!("Failed to read {}: {e}", dir.display()))?
@@ -95,13 +107,7 @@ pub fn observations_from_capture(
         })
         .collect();
     samples.sort_by_key(|(t_ms, _)| *t_ms);
-    for (t_ms, path) in samples {
-        observations.push(TimedObservation {
-            t_ms,
-            observation: Observation::Maps(Ok(maps_from_file(&path)?)),
-        });
-    }
-    Ok(observations)
+    Ok(samples)
 }
 
 /// Feeds the observation stream of a capture run through a fresh core and
@@ -184,7 +190,7 @@ fn feed(core: &mut FencingCore, t_ms: u64, observation: &Observation) -> Vec<(u6
 /// from `zombie_ms` on, `Gone` from `gone_ms` on. Without a recorded timeline
 /// the model assumes the kill lands at the next poll, so the first check is
 /// already answered `Gone`.
-fn liveness_state(kill: Option<&KillReport>, t_ms: u64) -> Liveness {
+pub(crate) fn liveness_state(kill: Option<&KillReport>, t_ms: u64) -> Liveness {
     let Some(report) = kill else {
         return Liveness::Gone;
     };
@@ -202,7 +208,7 @@ fn liveness_state(kill: Option<&KillReport>, t_ms: u64) -> Liveness {
 
 /// The kill timeline recorded in a run's `kill.json`: the time the killed
 /// process turned into a zombie and the time it was gone.
-struct KillReport {
+pub(crate) struct KillReport {
     /// The time the process became a zombie, when the capture recorded it.
     zombie_ms: Option<u64>,
     /// The time the process was gone, when the capture recorded it.
@@ -212,7 +218,7 @@ struct KillReport {
 /// The recorded kill timeline of a run; `None` when the capture never killed
 /// (no `kill.json`), in which case the model assumes the kill lands at the
 /// next poll (see [`liveness_state`]).
-fn kill_report(run_dir: &Path) -> Result<Option<KillReport>, String> {
+pub(crate) fn kill_report(run_dir: &Path) -> Result<Option<KillReport>, String> {
     let path = run_dir.join("kill.json");
     if !path.exists() {
         return Ok(None);
@@ -265,8 +271,11 @@ fn maps_from_file(path: &Path) -> Result<Vec<MultipathMap>, String> {
 ///
 /// The iSCSI lab map: multipathd ignores `dev_loss_tmo` there, and the config
 /// policy exempts iSCSI maps from it (the transport is recorded as
-/// [`Transport::Iscsi`]).
-fn config_from_capture(run_dir: &Path) -> Result<BTreeMap<String, MapConfig>, String> {
+/// [`Transport::Iscsi`]). Returns the merged per-map config together with the
+/// raw `show config local` reply text (the replay records it verbatim).
+pub(crate) fn config_from_capture(
+    run_dir: &Path,
+) -> Result<(BTreeMap<String, MapConfig>, String), String> {
     let runtime_text = read_str(&run_dir.join("baseline").join("show_config_local.txt"))?;
     let runtime = parse_multipath_config(&runtime_text);
     let (name, vendor, product) = map_identity(run_dir)?;
@@ -326,7 +335,7 @@ fn config_from_capture(run_dir: &Path) -> Result<BTreeMap<String, MapConfig>, St
             transport: Transport::Iscsi,
         },
     );
-    Ok(configs)
+    Ok((configs, runtime_text))
 }
 
 /// The `queue_without_daemon` value of the runtime config text (`"yes"`/`"no"`
@@ -358,7 +367,10 @@ fn queue_without_daemon(text: &str) -> Option<bool> {
 /// The discovery runs in the local-files mode of `PveSanClient`, pointed at
 /// the scratch tree by `PVE_SAN_TEST_DATA_DIR`; the environment mutation is
 /// serialised by [`ENV_LOCK`], the process environment is process-wide.
-fn discovery_from_capture(run_dir: &Path, storage: &[StorageDef]) -> Result<Discovery, String> {
+pub(crate) fn discovery_from_capture(
+    run_dir: &Path,
+    storage: &[StorageDef],
+) -> Result<Discovery, String> {
     let scratch = scratch_dir(run_dir.file_name().unwrap().to_string_lossy().as_ref())?;
     let qemu_dir = scratch.join("pve").join("local").join("qemu-server");
     let proc_root = scratch.join("proc");

@@ -360,7 +360,15 @@ impl Anonymizer {
             for (start, end, kind, text) in replacements {
                 self.learn(kind, &text);
                 out.extend_from_slice(&input[last..start]);
-                out.extend_from_slice(self.placeholder_of(&text).as_bytes());
+                // A scrubber can match a value `learn` refuses (an all-digit
+                // run, a too-short token): leaving the original bytes is the
+                // only safe answer, panicking on a missing dictionary entry
+                // would take the whole tool down.
+                if self.forms.contains_key(text.as_str()) {
+                    out.extend_from_slice(self.placeholder_of(&text).as_bytes());
+                } else {
+                    out.extend_from_slice(&input[start..end]);
+                }
                 last = end;
             }
             out.extend_from_slice(&input[last..]);
@@ -553,6 +561,19 @@ mod tests {
         // The same values keep their placeholders, and placeholders are not scrubbed again.
         assert_eq!(text(&mut anon, expected), expected);
         assert_eq!(text(&mut anon, "10.1.2.3"), "192.0.2.1");
+    }
+
+    #[test]
+    fn scrub_leaves_all_digit_values_that_learn_refuses() {
+        // A fresh anonymizer scrubbing data that already carries an all-digit
+        // WWID-shaped value (a placeholder from an earlier anonymization):
+        // `learn` refuses all-digit values, so the scrubber must leave the
+        // bytes as-is instead of panicking on a missing dictionary entry.
+        let mut anon = Anonymizer::new();
+        assert_eq!(
+            text(&mut anon, &format!("wwid {WWID_PLACEHOLDER}")),
+            format!("wwid {WWID_PLACEHOLDER}")
+        );
     }
 
     #[test]
