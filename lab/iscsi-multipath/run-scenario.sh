@@ -1,9 +1,12 @@
 #!/bin/bash
 # Drive one capture scenario of RUNBOOK.md from the host.
-# usage: run-scenario.sh <1-15>
+# usage: run-scenario.sh <1-19>
 # Runs as the normal user on the host, never needs root here. Results end up
 # in <lab dir>/captures/<run dir>/ with operator-actions.log and
 # iscsi-sessions.log added next to the pve-san-capture output.
+# Scenarios 16-19 also run pve-san-fenced with --record-dir next to the
+# capture; its recording, log and status file end up in the run directory
+# under fenced/.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
@@ -100,6 +103,9 @@ finish() {
 	local dir
 	dir=$(pve "ls -d /root/captures/*-$SCENARIO | tail -1")
 	pve "cp /root/captures/$SCENARIO.log $dir/capture-stdout.log; cp /root/captures/$SCENARIO.iscsi.log $dir/iscsi-sessions.log; iscsiadm -m session -P 3 > $dir/iscsiadm-session-P3.txt 2>&1 || true"
+	if [ -n "${FENCED_DIR:-}" ]; then
+		pve "cp -a $FENCED_DIR $dir/fenced"
+	fi
 	pve "tar -C /root/captures -cf - ${dir##*/}" | tar -C "$OUT" -xf -
 	log_action "fetched to $OUT/${dir##*/}"
 	mv "$ACTIONS" "$OUT/${dir##*/}/operator-actions.log"
@@ -107,6 +113,26 @@ finish() {
 	# the run's log.
 	ACTIONS=$OUT/${dir##*/}/operator-actions.log
 	grep -E '"leak_check"|"stop_reason"' "$OUT/${dir##*/}/meta.json" || true
+}
+
+# start_fenced <live|test>: start pve-san-fenced with recording next to the
+# capture (call after start_capture). Live mode kills the QEMU processes of
+# the dead map's VMs; test mode only logs and records the decisions.
+start_fenced() {
+	local mode_arg=
+	[ "$1" = test ] && mode_arg=--test-mode
+	FENCED_DIR=/root/captures/$SCENARIO.fenced
+	pve "rm -rf $FENCED_DIR && mkdir -p $FENCED_DIR"
+	FENCED_PID=$(pve "cd $FENCED_DIR; RUST_LOG=info nohup pve-san-fenced $mode_arg --record-dir $FENCED_DIR/recording --status-file $FENCED_DIR/status >$FENCED_DIR/fenced.log 2>&1 </dev/null & echo \$!")
+	log_action "pve-san-fenced started ($1 mode) pid $FENCED_PID, recording to $FENCED_DIR/recording"
+}
+
+# stop_fenced: stop pve-san-fenced (call before finish); finish copies its
+# directory into the run directory as fenced/.
+stop_fenced() {
+	pve "pve-san-fenced --status --status-file $FENCED_DIR/status >$FENCED_DIR/status-query.txt 2>&1; echo \$? >>$FENCED_DIR/status-query.txt"
+	pve "kill -TERM $FENCED_PID 2>/dev/null; for i in \$(seq 1 20); do kill -0 $FENCED_PID 2>/dev/null || break; sleep 0.5; done"
+	log_action "pve-san-fenced stopped: $(pve "tail -1 $FENCED_DIR/status-query.txt; head -1 $FENCED_DIR/status-query.txt")"
 }
 
 kill_args() { echo "--kill-pid $QEMU_PID --kill-map $MPATH_MAP $*"; }
@@ -268,8 +294,54 @@ case "${1:-}" in
 	at 60; link target a up; link target b up
 	finish 300
 	;;
+16)
+	# Scenario 3 with the daemon in live mode doing the kill: numeric
+	# no_path_retry, the map stops queueing after 60 s, the daemon kills the
+	# test VM after the kill margin and verifies it is gone.
+	prepare recommended
+	start_capture fenced-all-paths-kill-off --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 200; link target a up; link target b up
+	at 240; stop_fenced
+	finish 480
+	;;
+17)
+	# Scenario 6 with the daemon in live mode: no_path_retry fail, I/O
+	# errors at once, the daemon kills the VM after the debounce.
+	prepare fail
+	start_capture fenced-fail-all-paths --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 120; link target a up; link target b up
+	at 160; stop_fenced
+	finish 300
+	;;
+18)
+	# Scenario 5 with the daemon in TEST mode only: no_path_retry queue
+	# queues forever, so the daemon escalates to the SysRq reset, which
+	# would reset the PVE node in live mode.
+	prepare queue
+	start_capture fenced-queue-kill-dead --stop-when-settled
+	start_fenced test
+	at 20; link target a down; link target b down
+	at 150; link target a up; link target b up
+	at 190; stop_fenced
+	finish 450
+	;;
+19)
+	# Scenario 2 with the daemon in live mode: the paths come back after
+	# 25 s, before the debounce and the queueing end, so nothing is killed.
+	prepare recommended
+	start_capture fenced-all-paths-recover --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 45; link target a up; link target b up
+	at 120; stop_fenced
+	finish 300
+	;;
 *)
-	echo "usage: $0 <1-15>" >&2
+	echo "usage: $0 <1-19>" >&2
 	exit 2
 	;;
 esac

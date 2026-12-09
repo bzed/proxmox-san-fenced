@@ -120,14 +120,15 @@ Check the result on the node: `./lssh pve 'multipathd show topology; iscsiadm -m
   `onboot 1`. The node gets its own ssh key `/root/.ssh/lab_ed25519` to log in
   to the guest (`ssh -i /root/.ssh/lab_ed25519 root@<guest ip>`; the lease is
   shown by `virsh net-dhcp-leases pvesan-mgmt`).
-- `60-tools.sh`: static musl builds with `CARGO_TARGET_DIR=<lab dir>/cargo-target`,
-  half of the CPU cores, installed to `/usr/local/bin` with the man pages
+- `60-tools.sh`: static musl builds of `pve-san-fenced`, `pve-san-replay`,
+  `pve-san-capture`, `mpath-query` and `pve-san-query` with
+  `CARGO_TARGET_DIR=<lab dir>/cargo-target`, half of the CPU cores, installed to `/usr/local/bin` with the man pages
   (`/usr/local/share/man`) on the node.
 
 ## Running scenarios and fetching results
 
 ```sh
-./run-scenario.sh <1-15>
+./run-scenario.sh <1-19>
 ```
 
 The driver runs on the host: it brings all links up, installs the
@@ -142,13 +143,13 @@ a timeout), brings the links up again and fetches the capture directory to
 `meta.json` (`leak_check`, `stop_reason`) before copying anything into
 `test-data/`; captures are anonymised, never run with `--raw`.
 
-After every scenario that kills the VM (3, 5): restore the paths (the driver
+After every scenario that kills the VM (3, 5, 16, 17): restore the paths (the driver
 does), let the capture settle, and the next run restarts VM 100 (`qm start`).
 
 Recorded sets go to `test-data/captures/`, one directory per session with a
 `README.md` that lists the runs, their timelines and how they cover the
 "Required test data" items. `test-data/captures/iscsi-lab-2026-12-07/` is
-the first set.
+the first set, `iscsi-lab-2026-12-09/` holds scenarios 16-19.
 The files the driver adds (`operator-actions.log`, `iscsi-sessions.log`,
 `iscsiadm-session-P3.txt`, `capture-stdout.log`) are not anonymized; they only
 contain lab names and addresses.
@@ -175,6 +176,10 @@ Common capture options: `--interval 1 --slow-interval 5 --probe-timeout 30`.
 | 13 | short-timeouts-all-paths-recover | fastio2 + NOP-Out 2/2 | like 2 | no |
 | 14 | no-lvm-filter-single-path | recommended, LVM without the sd filter | like 1 | no |
 | 15 | no-lvm-filter-fail-all-paths | fail, LVM without the sd filter | like 6 | no |
+| 16 | fenced-all-paths-kill-off | recommended | like 3, `pve-san-fenced` **live** kills the VM; daemon stopped at t=240 | daemon |
+| 17 | fenced-fail-all-paths | fail | t=20 cut A+B, t=120 restore, `pve-san-fenced` **live**; daemon stopped at t=160 | daemon |
+| 18 | fenced-queue-kill-dead | queue | t=20 cut A+B, t=150 restore, `pve-san-fenced` in **test mode** (live would reset the node); daemon stopped at t=190 | no (logged) |
+| 19 | fenced-all-paths-recover | recommended | like 2, `pve-san-fenced` **live**, nothing may be killed; daemon stopped at t=120 | no |
 
 Scenarios 11-13 compare shorter device timeouts. They set `fast_io_fail_tmo 2`
 in the `devices` entry; multipathd applies it to iSCSI as the session
@@ -186,6 +191,17 @@ variant. Scenarios 14-15 drop `"r|/dev/sd.*|"` from the LVM `global_filter`
 for the run, so `vgs` sees the iSCSI path devices too, and restore it on exit.
 `operator-actions.log` records the effective values (`ping_tmo`, `recv_tmo`,
 `recovery_tmo`, the filter and `pvs`).
+
+Scenarios 16-19 run `pve-san-fenced` (defaults, `RUST_LOG=info`) next to the
+capture with `--record-dir /root/captures/<scenario>.fenced/recording` and
+`--status-file /root/captures/<scenario>.fenced/status`; the driver logs the
+daemon's start and, before stopping it with SIGTERM, the exit code and
+headline of `pve-san-fenced --status`. The whole `<scenario>.fenced/`
+directory (raw recording, `fenced.log`, status) is fetched as `fenced/` in the
+run directory. It is **not anonymized**: publish only the
+`pve-san-replay export` of the recording (into `test-data/recordings/`, see
+`test-data/recordings/iscsi-lab-2026-12-09/README.md`), never `fenced/`
+itself. Check the export with `pve-san-replay run <export>` (exit code 0).
 
 ### multipath.conf variants (`mpconf/`)
 
