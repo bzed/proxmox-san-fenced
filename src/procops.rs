@@ -147,13 +147,18 @@ mod tests {
     }
 
     /// The dummy QEMU-shaped process of the kill tests: `sh -c 'sleep 600;
-    /// :' -id 100`.
+    /// :' -id 100`. Its stdio goes to /dev/null: killing the shell orphans
+    /// the `sleep` grandchild, and an inherited stdout would keep the test
+    /// harness's output pipe open for the full 600 s.
     fn victim() -> std::process::Child {
         Command::new("sh")
             .arg("-c")
             .arg("sleep 600; :")
             .arg("-id")
             .arg("100")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap()
     }
