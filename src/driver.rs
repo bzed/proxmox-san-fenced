@@ -40,7 +40,7 @@
 mod discovery;
 mod inputs;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -232,6 +232,11 @@ async fn poll_core(
 
 /// Executes the actions of one poll and feeds their outcomes back to the
 /// core; the feedback's actions are executed too, until none are left.
+///
+/// The actions run first in, first out: in the order the core emitted them,
+/// with the feedback's actions queued behind the ones still pending. The
+/// order matters (a stale `map_*` issue is cleared before the kill whose
+/// feedback sets the new one, so the new issue survives).
 async fn execute_actions(
     core: &mut FencingCore,
     options: &DriverOptions,
@@ -240,8 +245,8 @@ async fn execute_actions(
     actions: Vec<Action>,
     t_ms: u64,
 ) {
-    let mut pending = actions;
-    while let Some(action) = pending.pop() {
+    let mut pending = VecDeque::from(actions);
+    while let Some(action) = pending.pop_front() {
         recorder.actions(t_ms, std::slice::from_ref(&action));
         match action {
             Action::Log { level, message } => {
@@ -383,9 +388,61 @@ fn status_level(level: crate::fencing::IssueLevel) -> crate::status::StatusLevel
 mod tests {
     use super::*;
 
-    #[test]
-    fn round_trips_the_mode_and_options() {
-        let options = DriverOptions {
+    /// A recorder that keeps the executed actions in execution order.
+    #[derive(Default)]
+    struct ActionLog(Mutex<Vec<Action>>);
+
+    impl Recorder for ActionLog {
+        fn maps_raw(&self, _t_ms: u64, _raw: &Result<String, String>) {}
+
+        fn config(&self, _t_ms: u64, _text: &str, _maps: &BTreeMap<String, MapConfig>) {}
+
+        fn observation(&self, _t_ms: u64, _observation: &Observation) {}
+
+        fn actions(&self, _t_ms: u64, actions: &[Action]) {
+            self.0.lock().unwrap().extend_from_slice(actions);
+        }
+
+        fn flush_before_escalation(&self, _max_wait: Duration) {}
+    }
+
+    fn log_action(message: &str) -> Action {
+        Action::Log {
+            level: crate::fencing::IssueLevel::Info,
+            message: message.to_string(),
+        }
+    }
+
+    /// The core emits its actions in a meaningful order (a stale issue is
+    /// cleared before the kill whose feedback sets the new one); the driver
+    /// must execute them in exactly that order.
+    #[tokio::test]
+    async fn executes_actions_in_emission_order() {
+        let options = test_options();
+        let mut core = FencingCore::new(options.core.clone());
+        let mut discovery = DiscoveryTask::spawn(options.clone(), Arc::default());
+        let recorder = ActionLog::default();
+        let actions = vec![
+            log_action("first"),
+            log_action("second"),
+            log_action("third"),
+        ];
+
+        execute_actions(
+            &mut core,
+            &options,
+            &mut discovery,
+            &recorder,
+            actions.clone(),
+            /*t_ms*/ 0,
+        )
+        .await;
+
+        assert_eq!(*recorder.0.lock().unwrap(), actions);
+    }
+
+    fn test_options() -> DriverOptions {
+        DriverOptions {
             core: CoreOptions {
                 poll_interval_ms: 1000,
                 max_failures: 3,
@@ -410,7 +467,6 @@ mod tests {
                 base: Duration::from_secs(1),
                 max: Duration::from_secs(30),
             },
-        };
-        assert_eq!(options.mode, FenceMode::Test);
+        }
     }
 }
