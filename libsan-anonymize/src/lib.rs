@@ -161,9 +161,26 @@ fn is_alnum_at(data: &[u8], index: usize) -> bool {
         .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
-/// Whether `data[start..end]` is not part of a longer alphanumeric token.
+fn is_digit_at(data: &[u8], index: usize) -> bool {
+    data.get(index).is_some_and(u8::is_ascii_digit)
+}
+
+/// Whether `data[start..end]` is not part of a longer token: neither of a
+/// longer alphanumeric token nor of a longer dotted number (a revision
+/// `4.0` is not replaced inside a version `0.4.0` or `4.0.1`).
 fn is_bordered(data: &[u8], start: usize, end: usize) -> bool {
-    (start == 0 || !is_alnum_at(data, start - 1)) && !is_alnum_at(data, end)
+    let dotted_before = start >= 2
+        && is_digit_at(data, start)
+        && data[start - 1] == b'.'
+        && is_digit_at(data, start - 2);
+    let dotted_after = end > start
+        && is_digit_at(data, end - 1)
+        && data.get(end) == Some(&b'.')
+        && is_digit_at(data, end + 1);
+    (start == 0 || !is_alnum_at(data, start - 1))
+        && !is_alnum_at(data, end)
+        && !dotted_before
+        && !dotted_after
 }
 
 impl Anonymizer {
@@ -531,6 +548,18 @@ mod tests {
             text(&mut anon, "web webserver web."),
             "test-vm-001 webserver test-vm-001."
         );
+    }
+
+    #[test]
+    fn dotted_value_is_not_replaced_inside_a_longer_dotted_number() {
+        let mut anon = Anonymizer::new();
+        anon.learn(ValueKind::Revision, "4.0");
+        let json = br#"{"daemon_version":"0.4.0","rev":"4.0","v":"4.0.1","t":"rev 4.0."}"#;
+        assert_eq!(
+            text(&mut anon, std::str::from_utf8(json).unwrap()),
+            r#"{"daemon_version":"0.4.0","rev":"REV01","v":"4.0.1","t":"rev REV01."}"#
+        );
+        assert_eq!(anon.leaks(b"0.4.0 4.0.1"), Vec::<usize>::new());
     }
 
     #[test]
