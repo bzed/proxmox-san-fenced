@@ -21,6 +21,8 @@ pve-san-fenced \- SAN fencing daemon for Proxmox VE
 [\fB\-\-discovery\-max\-retries\fR \fIcount\fR]
 [\fB\-\-discovery\-backoff\-base\fR \fIseconds\fR]
 [\fB\-\-discovery\-backoff\-max\fR \fIseconds\fR]
+[\fB\-\-record\-dir\fR \fIpath\fR]
+[\fB\-\-record\-max\-mb\fR \fIsize\fR]
 .SH DESCRIPTION
 .B pve-san-fenced
 is a daemon that monitors the health of SAN/FC multipath storage devices actively used by running VMs on a Proxmox VE node. Multipath devices are identified through the multipathd `show maps json` output, so WWID names, friendly mpathN names and user aliases all work; when multipathd is unreachable, the mpath- device-mapper UUID prefix and the legacy mpath name prefix are used as fallbacks. If all paths to the storage are lost persistently across multiple cycles, the daemon initiates a reboot or kernel panic using the Linux SysRq trigger to prevent split-brain conditions or VM corruption (fencing).
@@ -81,6 +83,14 @@ Base delay in seconds for the exponential backoff extension after the retry thre
 .TP
 .BI \-\-discovery\-backoff\-max " seconds"
 Maximum additional backoff delay in seconds added to the discovery interval. Default is 30.
+.TP
+.BI \-\-record\-dir " path"
+Record every poll's inputs (multipath maps, config, discovery, PID directory) and the decisions derived from them into this directory, so an incident can be analysed and replayed afterwards. Recording is off when the option is unset. The directory is created with mode 0700 and the record files with mode 0600 (records contain VM names, WWIDs and host names). See
+.BR pve-san-replay (1)
+for reading and replaying recordings.
+.TP
+.BI \-\-record\-max\-mb " size"
+Hard size cap for the recording directory in megabytes. When the cap is reached, the oldest incident directories are deleted first (only while a newer one remains), then the rolling history is cut; the newest incident is never deleted, and when even that does not fit, recording stops with a WARNING status issue. Default is 256.
 .SH ENVIRONMENT
 .TP
 .B PVE_SAN_POLL_INTERVAL
@@ -163,6 +173,12 @@ Directory containing Proxmox VE node subdirectories, used to validate the node n
 .TP
 .B PVE_SAN_SYS_PATH
 Test-only override for the sysfs root directory. Default is /sys. The daemon refuses to start when this variable is set outside of test/dry-run mode.
+.TP
+.B PVE_SAN_RECORD_DIR
+Directory to record the poll inputs and decisions into. Corresponds to \fB\-\-record\-dir\fR; recording is off when unset.
+.TP
+.B PVE_SAN_RECORD_MAX_MB
+Size cap for the recording directory in megabytes. Corresponds to \fB\-\-record\-max\-mb\fR. Default is 256.
 .SH MULTIPATH CONFIGURATION
 For the fencing daemon to operate safely and reliably,
 .B multipathd
@@ -205,6 +221,6 @@ Used to verify at startup if the configured SysRq character(s) are allowed by th
 Written to trigger fencing.
 .TP
 .I /run/pve-san-fenced/status
-Default location of the Nagios-compatible status file containing the current aggregated daemon health.
+Default location of the Nagios-compatible status file containing the current aggregated daemon health. When recording is active, the status text also carries the recording directory and the last recording error (if any).
 .SH AUTHOR
 Bernd Zeimetz <bernd@bzed.de>

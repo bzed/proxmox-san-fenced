@@ -104,6 +104,8 @@ Configuration options can be customized in `/etc/default/pve-san-fenced`:
 - `PVE_SAN_MAX_RESPONSE_SIZE`: Maximum size in bytes of a multipathd JSON response (default: 33554432, i.e. 32 MB, matching the multipathd reply limit of the transport).
 - `PVE_SAN_SYS_NODES_DIR`: Directory containing Proxmox VE node subdirectories, used to validate the node name at startup (default: `/etc/pve/nodes`).
 - `PVE_SAN_SYS_PATH`: Test-only override for the sysfs root directory (default: `/sys`). The daemon refuses to start when this is set outside of test/dry-run mode.
+- `PVE_SAN_RECORD_DIR`: Directory to record every poll's inputs and the decisions derived from them into; recording is off when unset (see [Recording](#recording)).
+- `PVE_SAN_RECORD_MAX_MB`: Hard size cap for the recording directory in megabytes (default: 256).
 
 ### Nagios Monitoring Integration
 
@@ -130,6 +132,22 @@ pve-san-capture --scenario all-fc --stop-when-settled
 All output is anonymized and checked for leaks; see `man pve-san-capture` for the scenarios, the output layout and the exit codes. Never commit a run made with `--raw`.
 
 No FC SAN at hand? `lab/iscsi-multipath/` builds a reproducible libvirt lab (a LIO iSCSI target with two paths, a Proxmox VE node with dm-multipath, LVM and a test VM with a write load) and scripts the capture scenarios; see its README.
+
+## Recording
+
+`pve-san-fenced` can record every poll's inputs (the raw `show maps json` and `show config local` replies, the discovery and PID-directory results) and the decisions derived from them into a JSON Lines tree, so an incident can be analysed and replayed through the decision core afterwards:
+
+```bash
+pve-san-fenced --record-dir /var/lib/pve-san-fenced/recordings
+```
+
+- The record directory is created with mode 0700 and the record files with mode 0600 (records contain VM names, WWIDs and host names).
+- Records go into `<dir>/rolling/segment-<wall>.jsonl`; segments are closed at 8 MiB or after one hour, and while every map is healthy only the segments covering the last 30 minutes are kept.
+- The first critical map or `multipathd` issue starts an incident: the rolling history moves into `<dir>/incident-<wall>/` and writing continues there until every map has been healthy for 10 minutes.
+- `--record-max-mb` (default 256) caps the total recording size: the oldest incidents are deleted first (only while a newer one remains), then the rolling history is cut; the newest incident is never deleted, and when even that does not fit, recording stops with a WARNING status issue.
+- Recording never delays a poll or a fence: the records are handed to a dedicated writer thread over a bounded channel, and a failed write only costs records, never a decision. The status file reports the recording directory and the last recording error.
+
+`pve-san-replay` (see its man page) reads such recordings back, replays them through the decision core to check for differences, anonymizes them for sharing and converts `pve-san-capture` runs into the same format.
 
 ## Development and Testing
 

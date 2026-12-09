@@ -140,7 +140,7 @@ pub struct DriverOptions {
 /// execution feeds the outcomes back and repeats until the poll is done. The
 /// first poll seeds the core with the maps and the first discovery result, so
 /// a trigger can only fire once the protected-VM set is known.
-pub async fn run(options: DriverOptions, recorder: &impl Recorder) -> ! {
+pub async fn run(options: DriverOptions, recorder: &dyn Recorder) -> ! {
     let poll_interval_ms = options.core.poll_interval_ms;
     let mut core = FencingCore::new(options.clone().core);
     // The map names of the last successful maps poll; the discovery task
@@ -173,7 +173,7 @@ async fn poll_core(
     discovery: &mut DiscoveryTask,
     names: &Mutex<Vec<String>>,
     t_ms: u64,
-    recorder: &impl Recorder,
+    recorder: &dyn Recorder,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
 
@@ -236,7 +236,7 @@ async fn execute_actions(
     core: &mut FencingCore,
     options: &DriverOptions,
     discovery: &mut DiscoveryTask,
-    recorder: &impl Recorder,
+    recorder: &dyn Recorder,
     actions: Vec<Action>,
     t_ms: u64,
 ) {
@@ -351,7 +351,7 @@ async fn check_liveness_action(
 /// Runs the escalation: flush the reports, then trigger the SysRq fencing.
 async fn escalate_action(
     options: &DriverOptions,
-    recorder: &impl Recorder,
+    recorder: &dyn Recorder,
     reason: EscalationReason,
 ) {
     recorder.flush_before_escalation(Duration::from_secs(1));

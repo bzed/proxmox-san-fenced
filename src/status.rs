@@ -29,11 +29,35 @@ impl fmt::Display for StatusLevel {
     }
 }
 
+/// The recording status the status file shows: the record directory and the
+/// last recorder error, both `None` while recording is off.
+///
+/// The error part is updated on recorder write failures and cleared on
+/// recovery; the directory stays set while recording runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecorderStatus {
+    record_dir: Option<String>,
+    last_error: Option<String>,
+}
+
+impl RecorderStatus {
+    /// Sets the record directory, returning `None` when recording is off.
+    pub fn record_dir(&self) -> Option<&str> {
+        self.record_dir.as_deref()
+    }
+
+    /// The most recent recorder error message, if any.
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+}
+
 /// Thread-safe tracker to manage and report daemon status
 pub struct StatusTracker {
     status_file: RwLock<Option<String>>,
     active_issues: RwLock<HashMap<String, (StatusLevel, String)>>,
     poll_interval_secs: RwLock<Option<u64>>,
+    recording_status: RwLock<RecorderStatus>,
     last_write_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -50,8 +74,52 @@ impl StatusTracker {
             status_file: RwLock::new(None),
             active_issues: RwLock::new(HashMap::new()),
             poll_interval_secs: RwLock::new(None),
+            recording_status: RwLock::new(RecorderStatus::default()),
             last_write_thread: Mutex::new(None),
         }
+    }
+
+    /// Sets the record directory in the reporting status; `None` turns the
+    /// "recording active" part off.
+    ///
+    /// The last error is kept: a daemon that restarts recording still carries
+    /// the previous error until the next recorder result clears it.
+    pub fn set_recording_dir(&self, dir: Option<String>) {
+        let changed = {
+            let mut guard = self.recording_status.write().unwrap();
+            let changed = guard.record_dir.as_deref() != dir.as_deref();
+            if changed {
+                guard.record_dir = dir;
+            }
+            changed
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
+    /// Records the recorder's last error (the status file's reporting part);
+    /// `None` clears it after a recovery.
+    ///
+    /// Rewrites the status file only when the value actually changed, so the
+    /// per-record error callbacks do not spin the write thread.
+    pub fn set_recording_error(&self, message: Option<String>) {
+        let changed = {
+            let mut guard = self.recording_status.write().unwrap();
+            let changed = guard.last_error.as_deref() != message.as_deref();
+            if changed {
+                guard.last_error = message;
+            }
+            changed
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
+    /// The current recording status.
+    pub fn recording_status(&self) -> RecorderStatus {
+        self.recording_status.read().unwrap().clone()
     }
 
     /// Set the destination path for the status file.
@@ -163,6 +231,8 @@ impl StatusTracker {
             (max_level, msgs_owned.join("; "))
         };
         let poll_interval = self.poll_interval();
+        let recording = self.recording_status();
+        let content = status_line(level, &message, poll_interval, &recording);
 
         let mut guard = self.last_write_thread.lock().unwrap();
         // Join the previous write thread before starting a new one to ensure
@@ -173,12 +243,6 @@ impl StatusTracker {
         }
 
         let handle = std::thread::spawn(move || {
-            let mut content = format!("{level} - {message}");
-            if let Some(interval) = poll_interval {
-                content.push_str(&format!(" (poll_interval={interval}s)"));
-            }
-            content.push('\n');
-
             static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
@@ -197,6 +261,36 @@ impl StatusTracker {
 
         *guard = Some(handle);
     }
+}
+
+/// Formats the status line: the level and the joined messages, plus the poll
+/// interval and the recording status as optional field groups.
+///
+/// The recording group names the record directory and the recorder's last
+/// error; it is appended only when a record directory is set (recording is
+/// enabled), so a tracker without recording formats no suffix (the shape the
+/// `--status` query parses).
+fn status_line(
+    level: StatusLevel,
+    message: &str,
+    poll_interval: Option<u64>,
+    recording: &RecorderStatus,
+) -> String {
+    let mut content = format!("{level} - {message}");
+    if let Some(interval) = poll_interval {
+        content.push_str(&format!(" (poll_interval={interval}s)"));
+    }
+    if let Some(dir) = recording.record_dir() {
+        content.push_str(" (recording=");
+        content.push_str(dir);
+        if let Some(error) = recording.last_error() {
+            content.push_str(" recorder_error=");
+            content.push_str(error);
+        }
+        content.push(')');
+    }
+    content.push('\n');
+    content
 }
 
 static TRACKER: OnceLock<Arc<StatusTracker>> = OnceLock::new();

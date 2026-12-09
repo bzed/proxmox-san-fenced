@@ -68,3 +68,12 @@
 
 # Path to write the Nagios-compatible status file
 # PVE_SAN_STATUS_FILE=/run/pve-san-fenced/status
+
+# Directory to record every poll's inputs and the decisions derived from
+# them into (JSON Lines, mode 0600); recording is off when unset
+# PVE_SAN_RECORD_DIR=
+
+# Hard size cap for the recording directory in megabytes: the oldest
+# incidents are deleted first when it is reached, then the rolling history
+# is cut (default 256)
+# PVE_SAN_RECORD_MAX_MB=256

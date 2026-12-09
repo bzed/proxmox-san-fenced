@@ -22,7 +22,7 @@ use clap::Parser;
 use std::time::Duration;
 
 use libpve_san::HostPaths;
-use pve_san_fenced::driver::{run, FenceMode, NoRecorder};
+use pve_san_fenced::driver::{run, FenceMode, NoRecorder, Recorder};
 use pve_san_fenced::{sysrq, CoreOptions, DiscoveryBackoff};
 
 /// The host name of this node from `/proc/sys/kernel/hostname`, or
@@ -138,6 +138,15 @@ struct Cli {
     /// Maximum additional backoff delay in seconds
     #[arg(long, env = "PVE_SAN_DISCOVERY_BACKOFF_MAX", default_value = "30")]
     discovery_backoff_max: u64,
+
+    /// Record every poll's inputs and decisions to this directory (recording
+    /// is off when the option is unset)
+    #[arg(long, env = "PVE_SAN_RECORD_DIR")]
+    record_dir: Option<String>,
+
+    /// Size cap for the recording directory in megabytes (the default is 256)
+    #[arg(long, env = "PVE_SAN_RECORD_MAX_MB", default_value = "256")]
+    record_max_mb: u64,
 }
 
 /// The `--status` query: print the status file's headline and exit with the
@@ -304,13 +313,23 @@ async fn main() {
     // Validations passed, write the initial OK status
     pve_san_fenced::status::get_status_tracker().touch();
 
+    // The recorder reads its header inputs from the CLI; the option struct
+    // below moves several of those fields, so capture what the recorder needs
+    // first.
+    let record_dir = cli.record_dir.clone();
+    let record_max_mb = cli.record_max_mb;
+    let record_host = node_name.clone();
+    let record_sysrq = cli.sysrq_char.clone();
+    let record_test_mode = cli.test_mode;
+    let record_core = CoreOptions {
+        poll_interval_ms: cli.poll_interval.saturating_mul(1000),
+        max_failures: cli.max_failures,
+        kill_margin_ms: cli.kill_margin.saturating_mul(1000),
+        kill_timeout_ms: cli.kill_timeout.saturating_mul(1000),
+    };
+
     let options = pve_san_fenced::driver::DriverOptions {
-        core: CoreOptions {
-            poll_interval_ms: cli.poll_interval.saturating_mul(1000),
-            max_failures: cli.max_failures,
-            kill_margin_ms: cli.kill_margin.saturating_mul(1000),
-            kill_timeout_ms: cli.kill_timeout.saturating_mul(1000),
-        },
+        core: record_core.clone(),
         socket: cli.socket,
         node: node_name,
         pvesh_command: Some(cli.pvesh_command),
@@ -337,7 +356,66 @@ async fn main() {
         },
     };
 
-    run(options, &NoRecorder).await;
+    // The recorder: start one when `--record-dir` is set, recording is off
+    // when it is unset. A recorder failure (the directory cannot be created)
+    // never stops the daemon: it logs the error, reports a WARNING issue and
+    // runs without recording.
+    let recording = record_dir.as_deref().and_then(|dir| {
+        match start_recorder(
+            dir,
+            &record_host,
+            &record_sysrq,
+            record_test_mode,
+            &record_core,
+            record_max_mb,
+        ) {
+            Ok(file_recorder) => Some(file_recorder),
+            Err(e) => {
+                log::warn!("recording to {dir} failed: {e}; continuing without recording");
+                pve_san_fenced::status::get_status_tracker().set_issue(
+                    "recorder",
+                    pve_san_fenced::status::StatusLevel::Warning,
+                    format!("recording unavailable: {e}"),
+                );
+                None
+            }
+        }
+    });
+    if recording.is_some() {
+        pve_san_fenced::status::get_status_tracker().set_recording_dir(record_dir);
+    }
+
+    let no_recorder = NoRecorder;
+    let recorder: &dyn Recorder = match recording.as_ref() {
+        Some(file_recorder) => file_recorder,
+        None => &no_recorder,
+    };
+
+    run(options, recorder).await;
+}
+
+/// Starts the file recorder for `dir`: builds the run header (the format
+/// version, the daemon's version and host, the decision options and the SysRq
+/// characters) and opens the record directory with the size cap.
+fn start_recorder(
+    dir: &str,
+    host: &str,
+    sysrq_chars: &str,
+    test_mode: bool,
+    core: &CoreOptions,
+    max_mb: u64,
+) -> std::io::Result<pve_san_fenced::record::FileRecorder> {
+    let header = pve_san_fenced::record::Header {
+        format: pve_san_fenced::record::FORMAT_VERSION,
+        daemon_version: env!("CARGO_PKG_VERSION").to_string(),
+        host: host.to_string(),
+        options: core.clone(),
+        sysrq_chars: sysrq_chars.to_string(),
+        test_mode,
+        start_wall: pve_san_fenced::record::wall_now_rfc3339(),
+    };
+    let max_bytes = max_mb.saturating_mul(1024 * 1024);
+    pve_san_fenced::record::FileRecorder::start(std::path::Path::new(dir), max_bytes, header)
 }
 
 #[cfg(test)]

@@ -243,11 +243,19 @@ pub struct Record {
 }
 
 /// The current wall-clock time as an RFC 3339 UTC string with milliseconds.
-pub(crate) fn wall_now_rfc3339() -> String {
+pub fn wall_now_rfc3339() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     wall_rfc3339(now.as_secs(), now.subsec_millis())
+}
+
+/// Formats epoch milliseconds as an RFC 3339 UTC string with milliseconds.
+///
+/// Used for the segment and incident names (the writer's clock), which are
+/// parsed back by the retention planner.
+pub(crate) fn wall_rfc3339_ms(ms: u64) -> String {
+    wall_rfc3339(ms / 1000, (ms % 1000) as u32)
 }
 
 /// Formats seconds and milliseconds since the Unix epoch as RFC 3339 UTC.

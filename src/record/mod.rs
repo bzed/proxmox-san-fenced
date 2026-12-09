@@ -14,16 +14,19 @@
 //!   record. The worst case is therefore a dropped record, never a delayed
 //!   or missed fence.
 //! - Records are written by a single dedicated writer thread; the driver
-//!   side never touches the file.
-//! - The record file is appended from the start, so a daemon restart keeps
-//!   the previous recording instead of overwriting it.
+//!   side never touches the files.
+//! - The rolling history is a sequence of segment files that are appended
+//!   while open and closed (never rewritten) afterwards, so a daemon restart
+//!   keeps the previous recording instead of overwriting it.
 //!
 //! # On-disk format
 //!
 //! One JSON object per line ([`Record`]): `seq`, `t_ms`, `wall` and the
 //! record body ([`RecordBody`]), whose variant is selected by the flat
-//! `"kind"` field. The header record (`kind: "header"`, `seq: 0`) is the
-//! first line of the file.
+//! `"kind"` field. Every segment opens with the header record (`kind:
+//! "header"`, `seq: 0`) as its first line; the segments live in
+//! `<dir>/rolling/` while healthy and move into `<dir>/incident-<wall>/`
+//! when a critical issue starts an incident (see [`FileRecorder`]).
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -36,7 +39,8 @@
 //! along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 mod format;
+mod retention;
 mod writer;
 
-pub use format::{Header, Record, RecordBody, RecorderEvent, FORMAT_VERSION};
+pub use format::{wall_now_rfc3339, Header, Record, RecordBody, RecorderEvent, FORMAT_VERSION};
 pub use writer::FileRecorder;
