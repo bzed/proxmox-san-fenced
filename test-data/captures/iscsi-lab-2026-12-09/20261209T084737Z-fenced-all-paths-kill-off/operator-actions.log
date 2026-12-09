@@ -1,0 +1,20 @@
+2026-12-09T08:47:36.287Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:47:36.300Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:47:36.313Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-09T08:47:36.326Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-09T08:47:36.416Z multipath.conf variant recommended installed, multipathd reconfigured
+2026-12-09T08:47:37.125Z ready: 2 paths active, VM 100 running as PID 1269
+2026-12-09T08:47:37.392Z capture started: scenario fenced-all-paths-kill-off pid 1718 args: --stop-when-settled
+2026-12-09T08:47:37.581Z pve-san-fenced started (live mode) pid 1753, recording to /root/captures/fenced-all-paths-kill-off.fenced/recording
+2026-12-09T08:47:57.602Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-09T08:47:57.623Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-09T08:50:57.643Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:50:57.656Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:51:37.932Z pve-san-fenced stopped: 2
+CRITICAL - map mpatha dead, VMs 100 killed (poll_interval=5s) (recording=/root/captures/fenced-all-paths-kill-off.fenced/recording)
+2026-12-09T08:51:58.461Z capture stopped by itself
+2026-12-09T08:51:58.566Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:51:58.581Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:51:58.596Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-09T08:51:58.608Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-09T08:51:58.977Z fetched to /var/tmp/pvesan-lab/captures/20261209T084737Z-fenced-all-paths-kill-off

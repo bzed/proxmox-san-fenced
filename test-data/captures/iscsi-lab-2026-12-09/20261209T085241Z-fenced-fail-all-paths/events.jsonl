@@ -1,0 +1,9 @@
+{"t_ms":35123,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":35123,"event":"map-path-count","map":"mpatha","from":2,"to":0}
+{"t_ms":35123,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":35123,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":61123,"event":"qemu-state","pid":5851,"from":"S","to":null}
+{"t_ms":159123,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":159123,"event":"map-path-count","map":"mpatha","from":0,"to":2}
+{"t_ms":159123,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}
+{"t_ms":159123,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}

@@ -1,0 +1,23 @@
+2026-12-09T08:56:55.414013+00:00 pve001 kernel:  connection2:0: ping timeout of 5 secs expired, recv timeout 5, last rx 4295292273, last ping 4295297280, now 4295302656
+2026-12-09T08:56:55.414151+00:00 pve001 kernel:  connection2:0: detected conn error (1022)
+2026-12-09T08:56:55.416651+00:00 pve001 kernel:  connection1:0: ping timeout of 5 secs expired, recv timeout 5, last rx 4295292273, last ping 4295297280, now 4295302657
+2026-12-09T08:56:55.416692+00:00 pve001 kernel:  connection1:0: detected conn error (1022)
+2026-12-09T08:57:00.534936+00:00 pve001 kernel:  session2: session recovery timed out after 5 secs
+2026-12-09T08:57:00.535047+00:00 pve001 kernel:  session1: session recovery timed out after 5 secs
+2026-12-09T08:57:00.542027+00:00 pve001 kernel: sd 7:0:0:0: rejecting I/O to offline device
+2026-12-09T08:57:00.542233+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-09T08:57:00.542245+00:00 pve001 kernel: I/O error, dev sdb, sector 565376 op 0x1:(WRITE) flags 0xca00 phys_seg 16 prio class 2
+2026-12-09T08:57:00.542265+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:16.
+2026-12-09T08:57:00.542279+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 1
+2026-12-09T08:57:00.542287+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-09T08:57:00.542292+00:00 pve001 kernel: sd 6:0:0:0: rejecting I/O to offline device
+2026-12-09T08:57:00.542367+00:00 pve001 kernel: I/O error, dev sda, sector 0 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 1
+2026-12-09T08:57:00.542374+00:00 pve001 kernel: I/O error, dev sda, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-09T08:57:00.542380+00:00 pve001 kernel: I/O error, dev sda, sector 3015664 op 0x1:(WRITE) flags 0xca00 phys_seg 6 prio class 2
+2026-12-09T08:57:00.542404+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:0.
+2026-12-09T08:58:56.529944+00:00 pve001 kernel: sd 6:0:0:0: alua: supports implicit and explicit TPGS
+2026-12-09T08:58:56.530248+00:00 pve001 kernel: sd 6:0:0:0: alua: device naa.600140530cee5e883144db491706d008 port group 0 rel port 1
+2026-12-09T08:58:58.532960+00:00 pve001 kernel: sd 7:0:0:0: alua: supports implicit and explicit TPGS
+2026-12-09T08:58:58.533262+00:00 pve001 kernel: sd 7:0:0:0: alua: device naa.600140530cee5e883144db491706d008 port group 0 rel port 1
+2026-12-09T08:59:21.292046+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:0.
+2026-12-09T08:59:21.292093+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:16.

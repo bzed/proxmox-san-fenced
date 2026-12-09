@@ -12,14 +12,15 @@
 //! - The replay feeds every observation record (in stream order) to a fresh
 //!   core; the regenerated action list is therefore the same multiset as the
 //!   recorded one when the core is deterministic. The comparison is
-//!   multiset-based: the driver executes actions LIFO (recorded in execution
-//!   order) while the replay collects them in feed order.
+//!   multiset-based: the driver records the actions in execution order
+//!   (first in, first out, with the feedback's actions queued behind the
+//!   pending ones) while the replay collects them per fed observation.
 //! - A `seq` gap marks the recording incomplete: the kind of the lost records
 //!   is unknown, so the comparison result is only a lower bound. The
 //!   comparison still runs and the difference is reported alongside the flag.
 //! - The conversion mirrors the driver: it feeds the same observation stream
 //!   (`Config`, `Discovery`, then one `Maps` reply per sample) and executes
-//!   the returned actions LIFO with the same feedback loop, recording every
+//!   the returned actions FIFO with the same feedback loop, recording every
 //!   fed observation and every executed action, so the replay of the
 //!   converted stream reproduces its own decisions.
 //!
@@ -231,7 +232,7 @@ pub fn replay(records: &[Record], overrides: Option<CoreOptions>) -> Result<Repl
 ///
 /// The stream carries the same observation sequence the capture replay feeds
 /// the core (`Config` and `Discovery` at `t = 0`, then one `Maps` reply per
-/// sample at its recorded time), executed with the driver's LIFO execution
+/// sample at its recorded time), executed with the driver's FIFO execution
 /// and feedback loop; every fed observation and every executed action is
 /// recorded, so a replay of the converted stream reproduces the conversion's
 /// own decisions. The header carries synthetic epoch-anchored walls (the
@@ -360,7 +361,7 @@ impl RecordSink {
 }
 
 /// Feeds one observation to the core and executes the returned actions with
-/// the driver's LIFO loop, recording every executed action and the feedback
+/// the driver's FIFO loop, recording every executed action and the feedback
 /// observations of every `Kill`/`CheckLiveness`.
 fn drive(
     core: &mut FencingCore,
@@ -415,9 +416,10 @@ fn has_seq_gap(records: &[Record]) -> bool {
 }
 
 /// The first difference between the recorded and the regenerated actions:
-/// both sides are sorted by `(t_ms, action JSON)` (the driver executes
-/// actions LIFO while the replay collects them in feed order, so only the
-/// multiset is comparable) and compared element-wise.
+/// both sides are sorted by `(t_ms, action JSON)` (the driver records the
+/// feedback's actions behind the pending ones while the replay collects them
+/// per fed observation, so only the multiset is comparable) and compared
+/// element-wise.
 fn first_difference(expected: &[(u64, Action)], got: &[(u64, Action)]) -> Option<Difference> {
     let sort = |list: &[(u64, Action)]| {
         let mut sorted = list.to_vec();
@@ -520,7 +522,7 @@ mod tests {
     }
 
     /// Drives one observation through the core, executing the returned
-    /// actions LIFO (mirroring the driver) and recording every fed
+    /// actions FIFO (mirroring the driver) and recording every fed
     /// observation and every executed action, including the feedback loop.
     fn drive_for_test(
         recorder: &dyn Recorder,
@@ -529,8 +531,8 @@ mod tests {
         observation: &Observation,
     ) {
         recorder.observation(t_ms, observation);
-        let mut pending: Vec<Action> = core.step(t_ms, observation);
-        while let Some(action) = pending.pop() {
+        let mut pending: VecDeque<Action> = core.step(t_ms, observation).into();
+        while let Some(action) = pending.pop_front() {
             recorder.actions(t_ms, std::slice::from_ref(&action));
             let feedback = match action {
                 Action::Kill { vmid, process, .. } => Some(Observation::KillResult {
@@ -660,14 +662,17 @@ mod tests {
 
     #[test]
     fn every_lab_capture_converts() {
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("fixtures")
-            .join("iscsi-lab-storage.cfg");
+        let storage_cfg = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("test-data")
+            .join("captures")
+            .join("iscsi-lab-2026-12-09")
+            .join("20261209T085942Z-fenced-all-paths-recover")
+            .join("baseline")
+            .join("storage_cfg.conf");
         let storage = libpve_san::parse_storage_cfg(
-            &std::fs::read_to_string(&fixture).expect("the storage fixture reads"),
+            &std::fs::read_to_string(&storage_cfg).expect("the captured storage config reads"),
         )
-        .expect("the storage fixture parses");
+        .expect("the captured storage config parses");
 
         let runs_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("test-data")

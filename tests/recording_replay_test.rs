@@ -1,0 +1,102 @@
+//! Replay of the anonymized `pve-san-fenced` lab recordings.
+//!
+//! Every directory of `test-data/recordings/iscsi-lab-2026-12-09/` is a
+//! `pve-san-replay export` of a recording the 0.4.0 daemon wrote on the
+//! iSCSI lab (`lab/iscsi-multipath/run-scenario.sh` scenarios 16-19). Each
+//! test reads the recording, replays its observations through a fresh
+//! decision core with the recorded options, and checks that
+//!
+//! - the regenerated actions match the recorded ones (no difference),
+//! - the recording is complete (no `seq` gap), and
+//! - the fencing decisions are the ones the scenario expects (the `Kill` and
+//!   `Escalate` actions, with their time relative to the recording start).
+//!
+//! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
+//!
+//! This program is free software: you can redistribute it and/or modify
+//! it under the terms of the GNU Affero General Public License as published by
+//! the Free Software Foundation, either version 3 of the License, or
+//! (at your option) any later version.
+//!
+//! You should have received a copy of the GNU Affero General Public License
+//! along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+use std::path::PathBuf;
+
+use pve_san_fenced::fencing::{Action, EscalationReason};
+use pve_san_fenced::record::{read_recording, replay};
+
+/// One recording directory of the 2026-12-09 lab session.
+fn recording_dir(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("test-data")
+        .join("recordings")
+        .join("iscsi-lab-2026-12-09")
+        .join(name)
+}
+
+/// The fencing decisions of one recording: the regenerated `Kill` and
+/// `Escalate` actions as (vmid or map, action kind) pairs, after checking
+/// that the replay reproduces the recorded actions of a complete recording.
+fn fencing_decisions(name: &str) -> Vec<String> {
+    let records = read_recording(&recording_dir(name)).expect("the recording reads");
+    let result = replay(&records, /*overrides*/ None).expect("the recording replays");
+    assert_eq!(result.first_difference, None, "{name}: replay differs");
+    assert!(!result.incomplete, "{name}: the recording has a seq gap");
+    result
+        .actions
+        .iter()
+        .filter_map(|(_, action)| match action {
+            Action::Kill { vmid, map, .. } => Some(format!("kill VM {vmid} on {map}")),
+            Action::Escalate(EscalationReason::QueuesForever { map }) => {
+                Some(format!("escalate: {map} queues forever"))
+            }
+            Action::Escalate(reason) => Some(format!("escalate: {reason:?}")),
+            Action::Log { .. }
+            | Action::SetIssue { .. }
+            | Action::ClearIssue { .. }
+            | Action::CheckLiveness { .. }
+            | Action::RunDiscovery => None,
+        })
+        .collect()
+}
+
+#[test]
+fn fenced_all_paths_kill_off_kills_the_vm_once() {
+    // no_path_retry 12: the map queues for 60 s, then the daemon (live mode)
+    // kills the test VM once and verifies it is gone; no escalation.
+    assert_eq!(
+        fencing_decisions("20261209T084737Z-fenced-all-paths-kill-off"),
+        vec!["kill VM 100 on mpatha".to_string()]
+    );
+}
+
+#[test]
+fn fenced_fail_all_paths_kills_the_vm_once() {
+    // no_path_retry fail: I/O errors at once, the kill follows the debounce;
+    // the map recovers afterwards without a second kill.
+    assert_eq!(
+        fencing_decisions("20261209T085241Z-fenced-fail-all-paths"),
+        vec!["kill VM 100 on mpatha".to_string()]
+    );
+}
+
+#[test]
+fn fenced_queue_kill_dead_escalates() {
+    // no_path_retry queue (test mode): the map queues forever, no kill can
+    // succeed, the daemon escalates instead of killing.
+    assert_eq!(
+        fencing_decisions("20261209T085625Z-fenced-queue-kill-dead"),
+        vec!["escalate: mpatha queues forever".to_string()]
+    );
+}
+
+#[test]
+fn fenced_all_paths_recover_takes_no_action() {
+    // The paths come back after 25 s, before the debounce and the queueing
+    // end: no kill, no escalation.
+    assert_eq!(
+        fencing_decisions("20261209T085942Z-fenced-all-paths-recover"),
+        Vec::<String>::new()
+    );
+}

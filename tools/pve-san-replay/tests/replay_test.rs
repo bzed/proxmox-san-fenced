@@ -276,9 +276,12 @@ fn export_anonymizes_and_replays() {
     let storage = parse_storage_cfg(
         &std::fs::read_to_string(
             workspace_root()
-                .join("tests")
-                .join("fixtures")
-                .join("iscsi-lab-storage.cfg"),
+                .join("test-data")
+                .join("captures")
+                .join("iscsi-lab-2026-12-09")
+                .join("20261209T085942Z-fenced-all-paths-recover")
+                .join("baseline")
+                .join("storage_cfg.conf"),
         )
         .unwrap(),
     )
@@ -348,9 +351,12 @@ fn export_rewrites_map_aliases() {
     let storage = parse_storage_cfg(
         &std::fs::read_to_string(
             workspace_root()
-                .join("tests")
-                .join("fixtures")
-                .join("iscsi-lab-storage.cfg"),
+                .join("test-data")
+                .join("captures")
+                .join("iscsi-lab-2026-12-09")
+                .join("20261209T085942Z-fenced-all-paths-recover")
+                .join("baseline")
+                .join("storage_cfg.conf"),
         )
         .unwrap(),
     )

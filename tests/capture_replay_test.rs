@@ -4,9 +4,10 @@
 //! the observation stream the daemon would have produced: at `t = 0` the
 //! merged multipathd config (`baseline/show_config_local.txt`) and the
 //! discovery run (`baseline/pvesh_config_100.json`, `baseline/sys`,
-//! `baseline/qemu_100_{pid,stat,cmdline}.txt` and the storage fixture),
-//! then one `Maps` observation per `samples/show_maps_json/<seq>-<t_ms>.json`
-//! at its recorded timestamp. The driver's `Kill`/`CheckLiveness` actions are
+//! `baseline/qemu_100_{pid,stat,cmdline}.txt` and the storage config
+//! captured on the same lab on 2026-12-09), then one `Maps` observation per
+//! `samples/show_maps_json/<seq>-<t_ms>.json` at its recorded timestamp. The
+//! driver's `Kill`/`CheckLiveness` actions are
 //! answered from the recorded kill timeline in `kill.json`: the pinned
 //! instance is reported `Zombie` from `zombie_ms` on and `Gone` from
 //! `gone_ms` on, or — when the capture has no `kill.json` — at the next poll
@@ -49,15 +50,19 @@ fn run_dir(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// The storage definitions of the iSCSI lab fixture: the captures carry no
-/// storage configuration, the fixture stands in for it (ERRATA).
+/// The storage definitions of the iSCSI lab: the 2026-12-07 captures carry no
+/// storage configuration, so the `/etc/pve/storage.cfg` captured on the same
+/// lab on 2026-12-09 stands in for it (same anonymized names).
 fn lab_storage() -> Vec<StorageDef> {
     let path = workspace_root()
-        .join("tests")
-        .join("fixtures")
-        .join("iscsi-lab-storage.cfg");
-    let text = std::fs::read_to_string(&path).expect("the storage fixture reads");
-    libpve_san::parse_storage_cfg(&text).expect("the storage fixture parses")
+        .join("test-data")
+        .join("captures")
+        .join("iscsi-lab-2026-12-09")
+        .join("20261209T085942Z-fenced-all-paths-recover")
+        .join("baseline")
+        .join("storage_cfg.conf");
+    let text = std::fs::read_to_string(&path).expect("the captured storage config reads");
+    libpve_san::parse_storage_cfg(&text).expect("the captured storage config parses")
 }
 
 /// One `show maps json` sample file, parsed.

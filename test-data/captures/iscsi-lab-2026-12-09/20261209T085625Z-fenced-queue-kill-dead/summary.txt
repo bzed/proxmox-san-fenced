@@ -1,0 +1,13 @@
+scenario: fenced-queue-kill-dead
++22.054s probe vgs_json blocked
++22.054s probe vgs_pvestatd blocked
++36.055s mpatha dead: true
++36.055s mpatha paths: 2 -> 0
++36.055s mpatha path sda: dm_st=failed chk_st=faulty
++36.055s mpatha path sdb: dm_st=failed chk_st=faulty
++176.054s mpatha dead: false
++176.054s mpatha paths: 0 -> 2
++176.054s mpatha path sda: dm_st=active chk_st=ready
++176.054s mpatha path sdb: dm_st=active chk_st=ready
++177.057s probe vgs_json recovered
++177.058s probe vgs_pvestatd recovered

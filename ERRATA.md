@@ -32,9 +32,10 @@ any capture exists, so some tests use synthetic data. Captures made with
 - `harvests_lvm_report` (`libsan-anonymize/src/harvest.rs`): there is no
   capture of `vgs`/`lvs --reportformat json`; the report is written inline in
   the test.
-- `harvests_storage_config` (`libsan-anonymize/src/harvest.rs`): there is no
-  capture of `pvesh get /storage`; the storage configuration is written inline
-  in the test.
+- `harvests_storage_config` (`libsan-anonymize/src/harvest.rs`): the only
+  captures of `pvesh get /storage` (`test-data/captures/iscsi-lab-2026-12-09/`)
+  are already anonymized, and the harvest needs the real values; the storage
+  configuration is written inline in the test.
 - `baseline_sources_cover_spec` (`sources.rs`) and the end-to-end tests in
   `tools/pve-san-capture/tests/capture_test.rs`: there is no capture of
   `/sys/class/fc_host` or `/sys/class/fc_remote_ports`; the tests build small
@@ -48,13 +49,16 @@ any capture exists, so some tests use synthetic data. Captures made with
 
 ## PVE storage configuration
 
-No capture contains the PVE storage configuration (`pvesh get /storage` or
-`/etc/pve/storage.cfg`) yet. All storage configurations used by the tests are
-hand-written in `libpve-san/tests/fixtures/` and pointed at by the tests
-through the override environment variable of the respective parser:
+The iSCSI lab captures of 2026-12-09 (`test-data/captures/iscsi-lab-2026-12-09/`)
+contain the lab's storage configuration (`baseline/pvesh_storage.json` and
+`baseline/storage_cfg.conf`): `local` (type `dir`) and `san-storage-01` (type
+`lvm`, VG `vg-san-01`). The capture replay tests use it directly (see below).
+The other storage configurations used by the tests are hand-written in
+`libpve-san/tests/fixtures/`, because they need cases the lab does not have
+(a thin pool, the storage IDs of the pvesh capture), and are pointed at by the
+tests through the override environment variable of the respective parser:
 `PVE_SAN_STORAGE_JSON` for the `get /storage` query of pvesh-mock and
-`PVE_SAN_STORAGE_CFG` for the local-files mode of libpve-san. No test keeps a
-copy of a storage configuration in `test-data/`.
+`PVE_SAN_STORAGE_CFG` for the local-files mode of libpve-san.
 
 - `storage-lab.json` and `storage-lab.cfg`: the iSCSI lab with the
   anonymized names of the capture: `san-storage-01` (type `lvm`, VG
@@ -68,17 +72,16 @@ copy of a storage configuration in `test-data/`.
   `raw_mapper_disk_is_warned`, `pid_with_wrong_cmdline_is_not_protected` and
   `missing_pid_file_is_not_protected` (which copy the fixture into their
   data directory).
-- `iscsi-lab-storage.cfg` (`tests/fixtures/`): a copy of
-  `libpve-san/tests/fixtures/storage-lab.cfg` for the capture replay module
-  `src/capture_replay.rs`, which replays the iSCSI lab captures through the
-  fencing core. The replay constructs the discovery against the capture's
-  baseline files and takes the storage definitions as a parameter, so the
-  fixture is parsed by the tests and injected directly; the capture does not
-  contain a storage configuration, so the fixture stands in for it. The same
-  fixture is reused by `recording_from_capture` (`src/record/replay.rs`) and
-  by the `from-capture` test of the `pve-san-replay` CLI
-  (`tools/pve-san-replay/tests/replay_test.rs`), which convert the lab
-  capture into a recording tree.
+- The capture replay module `src/capture_replay.rs` replays the 2026-12-07
+  lab captures, which carry no storage configuration, through the fencing
+  core; the tests (`tests/capture_replay_test.rs`, `recording_from_capture`'s
+  `every_lab_capture_converts` in `src/record/replay.rs` and the
+  `pve-san-replay` CLI tests `export_anonymizes_and_replays` and
+  `export_rewrites_map_aliases`) take the storage definitions from
+  `baseline/storage_cfg.conf` of the 2026-12-09 run
+  `20261209T085942Z-fenced-all-paths-recover`: the same lab with the same
+  anonymized names. The hand-written copy `tests/fixtures/iscsi-lab-storage.cfg`
+  is gone; it also declared a `local-lvm` thin pool the lab does not have.
 - `storage-capture.json` and `storage-capture.cfg`: the storage configuration
   of the anonymized pvesh capture: they declare the storage IDs used by the
   captured VM configs (`local`, `storage-nvme-001`, `local-lvm`,

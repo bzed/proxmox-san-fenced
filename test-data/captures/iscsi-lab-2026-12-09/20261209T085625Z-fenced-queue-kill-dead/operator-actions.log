@@ -1,0 +1,21 @@
+2026-12-09T08:55:42.982Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:55:42.994Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:55:43.009Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-09T08:55:43.024Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-09T08:55:43.110Z multipath.conf variant queue installed, multipathd reconfigured
+2026-12-09T08:55:44.834Z qm start 100
+2026-12-09T08:56:25.031Z ready: 2 paths active, VM 100 running as PID 9068
+2026-12-09T08:56:25.291Z capture started: scenario fenced-queue-kill-dead pid 9301 args: --stop-when-settled
+2026-12-09T08:56:25.471Z pve-san-fenced started (test mode) pid 9336, recording to /root/captures/fenced-queue-kill-dead.fenced/recording
+2026-12-09T08:56:45.495Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-09T08:56:45.512Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-09T08:58:55.530Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:58:55.546Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:59:35.812Z pve-san-fenced stopped: 2
+CRITICAL - map mpatha: queues forever, node reset on failure (poll_interval=5s) (recording=/root/captures/fenced-queue-kill-dead.fenced/recording)
+2026-12-09T08:59:41.076Z capture stopped by itself
+2026-12-09T08:59:41.180Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:59:41.195Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:59:41.209Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-09T08:59:41.223Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-09T08:59:41.586Z fetched to /var/tmp/pvesan-lab/captures/20261209T085625Z-fenced-queue-kill-dead
