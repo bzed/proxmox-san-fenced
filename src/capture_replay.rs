@@ -35,6 +35,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use libpve_san::{Discovery, HostPaths, MpathDetector, PveSanClient, QemuProcess, StorageDef};
@@ -371,7 +372,10 @@ pub(crate) fn discovery_from_capture(
     run_dir: &Path,
     storage: &[StorageDef],
 ) -> Result<Discovery, String> {
-    let scratch = scratch_dir(run_dir.file_name().unwrap().to_string_lossy().as_ref())?;
+    // The guard removes the directory when the discovery returns.
+    let scratch_guard =
+        ScratchDir::create(run_dir.file_name().unwrap().to_string_lossy().as_ref())?;
+    let scratch = scratch_guard.0.as_path();
     let qemu_dir = scratch.join("pve").join("local").join("qemu-server");
     let proc_root = scratch.join("proc");
     let pid_dir = scratch.join("pids");
@@ -429,15 +433,34 @@ pub(crate) fn discovery_from_capture(
         .map_err(|e| format!("Discovery failed: {e}"))
 }
 
-/// A scratch directory under the workspace `target/` (never `$HOME`).
-fn scratch_dir(name: &str) -> Result<PathBuf, String> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("capture-replay")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {dir:?}: {e}"))?;
-    Ok(dir)
+/// A fresh scratch directory for one discovery run, in the system temporary
+/// directory (never below the workspace or `$HOME`); it is removed when the
+/// value is dropped.
+///
+/// The name carries the process ID and a per-process counter: concurrent runs
+/// over the same capture (parallel tests, or several test binaries) must
+/// never share a directory, because each run starts from an empty one and
+/// removes it when it is done.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn create(name: &str) -> Result<Self, String> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "pve-san-capture-replay-{}-{n}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create {dir:?}: {e}"))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Reads a capture file, mapping read errors to a plain string.
