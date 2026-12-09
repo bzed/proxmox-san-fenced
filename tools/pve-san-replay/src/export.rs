@@ -59,14 +59,35 @@ pub(crate) fn export(dir: &Path, out: &Path) -> Result<(), String> {
     let mut anon = Anonymizer::new();
     for record in &records {
         match &record.body {
-            RecordBody::Header(header) => anon.learn(ValueKind::NodeName, &header.host),
-            RecordBody::Maps { raw: Ok(text) } => harvest_maps(&mut anon, text.as_bytes()),
-            RecordBody::Observation(Observation::Discovery(Ok(discovery))) => {
-                for vm in &discovery.vms {
-                    anon.learn(ValueKind::VmName, &vm.name);
+            RecordBody::Header(header) => {
+                anon.learn(ValueKind::NodeName, &header.host);
+            }
+            // Config, the `Maps` transport error, the action records and the
+            // recorder's own events carry no real value this export rewrites.
+            RecordBody::Config { .. } => {}
+            RecordBody::Maps { raw } => {
+                if let Ok(text) = raw {
+                    harvest_maps(&mut anon, text.as_bytes());
                 }
             }
-            _ => {}
+            RecordBody::Observation(observation) => match observation {
+                // The per-poll maps observation is redundant with the raw
+                // `Maps` record that the recorder also stores, and the replay
+                // re-parses that raw text, so there is nothing to learn here.
+                Observation::Maps(Ok(_)) | Observation::Maps(Err(_)) => {}
+                Observation::Discovery(Ok(discovery)) => {
+                    for vm in &discovery.vms {
+                        anon.learn(ValueKind::VmName, &vm.name);
+                    }
+                }
+                Observation::Discovery(Err(_)) => {}
+                Observation::Config(_) => {}
+                Observation::PidDir(_) | Observation::KillResult { .. } => {}
+                Observation::Liveness { .. } => {}
+                Observation::DiscoveryDone => {}
+            },
+            RecordBody::Action { .. } => {}
+            RecordBody::Recorder(_) => {}
         }
     }
 
