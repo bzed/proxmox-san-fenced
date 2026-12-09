@@ -1,0 +1,27 @@
+{"t_ms":32876,"event":"map-path-count","map":"mpatha","from":2,"to":1}
+{"t_ms":32876,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":52877,"event":"map-queueing","map":"mpatha","from":"12 chk","to":"61 sec"}
+{"t_ms":52877,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":52877,"event":"map-path-count","map":"mpatha","from":1,"to":0}
+{"t_ms":52877,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":53877,"event":"map-queueing","map":"mpatha","from":"61 sec","to":"60 sec"}
+{"t_ms":54877,"event":"map-queueing","map":"mpatha","from":"60 sec","to":"59 sec"}
+{"t_ms":55877,"event":"map-queueing","map":"mpatha","from":"59 sec","to":"58 sec"}
+{"t_ms":56878,"event":"map-queueing","map":"mpatha","from":"58 sec","to":"57 sec"}
+{"t_ms":57877,"event":"map-queueing","map":"mpatha","from":"57 sec","to":"56 sec"}
+{"t_ms":58877,"event":"map-queueing","map":"mpatha","from":"56 sec","to":"55 sec"}
+{"t_ms":59877,"event":"map-queueing","map":"mpatha","from":"55 sec","to":"54 sec"}
+{"t_ms":60877,"event":"map-queueing","map":"mpatha","from":"54 sec","to":"53 sec"}
+{"t_ms":61876,"event":"map-queueing","map":"mpatha","from":"53 sec","to":"52 sec"}
+{"t_ms":62877,"event":"map-queueing","map":"mpatha","from":"52 sec","to":"51 sec"}
+{"t_ms":63877,"event":"map-queueing","map":"mpatha","from":"51 sec","to":"50 sec"}
+{"t_ms":64876,"event":"map-queueing","map":"mpatha","from":"50 sec","to":"49 sec"}
+{"t_ms":65877,"event":"map-queueing","map":"mpatha","from":"49 sec","to":"48 sec"}
+{"t_ms":66877,"event":"map-queueing","map":"mpatha","from":"48 sec","to":"47 sec"}
+{"t_ms":67877,"event":"map-queueing","map":"mpatha","from":"47 sec","to":"46 sec"}
+{"t_ms":68877,"event":"map-queueing","map":"mpatha","from":"46 sec","to":"12 chk"}
+{"t_ms":68877,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":68877,"event":"map-path-count","map":"mpatha","from":0,"to":1}
+{"t_ms":68877,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}
+{"t_ms":88877,"event":"map-path-count","map":"mpatha","from":1,"to":2}
+{"t_ms":88877,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}

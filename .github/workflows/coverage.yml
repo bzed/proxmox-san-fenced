@@ -60,6 +60,7 @@ jobs:
                       f'{pkg}/',
                       f'tools/{pkg}/',
                       f'libpve-san/',
+                      f'libsan-anonymize/',
                   ]
                   
                   for pfx in prefixes:

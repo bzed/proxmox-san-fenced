@@ -1,0 +1,10 @@
+{
+  "pid": 57550,
+  "map": "mpatha",
+  "when": "dead",
+  "triggered_ms": 35441,
+  "sent_ms": 45442,
+  "zombie_ms": 46442,
+  "gone_ms": 190458,
+  "outcome": "killed"
+}

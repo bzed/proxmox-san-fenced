@@ -1,0 +1,2 @@
+/sys/block/dm-0/dm/name mpatha
+/sys/block/dm-1/dm/name ERROR No such file or directory (os error 2)

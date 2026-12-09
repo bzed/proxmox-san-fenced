@@ -1,0 +1,51 @@
+scenario: short-timeouts-all-paths-recover
++21.879s probe vgs_pvestatd blocked
++21.879s probe vgs_json blocked
++25.880s mpatha queueing: 12 chk -> 60 sec
++25.880s mpatha dead: true
++25.880s mpatha paths: 2 -> 0
++25.880s mpatha path sda: dm_st=failed chk_st=faulty
++25.880s mpatha path sdb: dm_st=failed chk_st=faulty
++26.881s mpatha queueing: 60 sec -> 59 sec
++27.899s mpatha queueing: 59 sec -> 58 sec
++28.880s mpatha queueing: 58 sec -> 57 sec
++29.889s mpatha queueing: 57 sec -> 56 sec
++30.895s mpatha queueing: 56 sec -> 55 sec
++31.880s mpatha queueing: 55 sec -> 54 sec
++32.880s mpatha queueing: 54 sec -> 53 sec
++33.880s mpatha queueing: 53 sec -> 52 sec
++34.880s mpatha queueing: 52 sec -> 51 sec
++35.880s mpatha queueing: 51 sec -> 50 sec
++36.880s mpatha queueing: 50 sec -> 49 sec
++37.880s mpatha queueing: 49 sec -> 48 sec
++38.880s mpatha queueing: 48 sec -> 47 sec
++39.880s mpatha queueing: 47 sec -> 46 sec
++40.880s mpatha queueing: 46 sec -> 45 sec
++41.879s mpatha queueing: 45 sec -> 44 sec
++42.880s mpatha queueing: 44 sec -> 43 sec
++43.882s mpatha queueing: 43 sec -> 42 sec
++44.880s mpatha queueing: 42 sec -> 41 sec
++45.880s mpatha queueing: 41 sec -> 40 sec
++46.881s mpatha queueing: 40 sec -> 39 sec
++47.880s mpatha queueing: 39 sec -> 38 sec
++48.880s mpatha queueing: 38 sec -> 37 sec
++49.880s mpatha queueing: 37 sec -> 36 sec
++50.880s mpatha queueing: 36 sec -> 35 sec
++51.882s mpatha queueing: 35 sec -> 34 sec
++52.880s mpatha queueing: 34 sec -> 33 sec
++53.880s mpatha queueing: 33 sec -> 32 sec
++54.880s mpatha queueing: 32 sec -> 31 sec
++55.880s mpatha queueing: 31 sec -> 30 sec
++56.880s mpatha queueing: 30 sec -> 29 sec
++57.880s mpatha queueing: 29 sec -> 28 sec
++58.880s mpatha queueing: 28 sec -> 27 sec
++59.880s mpatha queueing: 27 sec -> 26 sec
++60.880s mpatha queueing: 26 sec -> 25 sec
++61.881s mpatha queueing: 25 sec -> 12 chk
++61.881s mpatha dead: false
++61.881s mpatha paths: 0 -> 1
++61.881s mpatha path sdb: dm_st=active chk_st=ready
++61.882s probe vgs_pvestatd recovered
++61.883s probe vgs_json recovered
++63.880s mpatha paths: 1 -> 2
++63.880s mpatha path sda: dm_st=active chk_st=ready

@@ -1,0 +1,14 @@
+{"t_ms":35441,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":35441,"event":"map-path-count","map":"mpatha","from":2,"to":0}
+{"t_ms":35441,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":35441,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":46442,"event":"qemu-state","pid":57550,"from":"S","to":"Z"}
+{"t_ms":21442,"event":"probe-blocked","source":"vgs_json"}
+{"t_ms":21443,"event":"probe-blocked","source":"vgs_pvestatd"}
+{"t_ms":190458,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":190458,"event":"map-path-count","map":"mpatha","from":0,"to":2}
+{"t_ms":190458,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}
+{"t_ms":190458,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}
+{"t_ms":190458,"event":"qemu-state","pid":57550,"from":"Z","to":null}
+{"t_ms":191475,"event":"probe-recovered","source":"vgs_json"}
+{"t_ms":191475,"event":"probe-recovered","source":"vgs_pvestatd"}

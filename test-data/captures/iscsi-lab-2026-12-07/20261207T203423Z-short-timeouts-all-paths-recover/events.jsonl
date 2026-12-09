@@ -1,0 +1,50 @@
+{"t_ms":25880,"event":"map-queueing","map":"mpatha","from":"12 chk","to":"60 sec"}
+{"t_ms":25880,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":25880,"event":"map-path-count","map":"mpatha","from":2,"to":0}
+{"t_ms":25880,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":25880,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":26881,"event":"map-queueing","map":"mpatha","from":"60 sec","to":"59 sec"}
+{"t_ms":27899,"event":"map-queueing","map":"mpatha","from":"59 sec","to":"58 sec"}
+{"t_ms":28880,"event":"map-queueing","map":"mpatha","from":"58 sec","to":"57 sec"}
+{"t_ms":29889,"event":"map-queueing","map":"mpatha","from":"57 sec","to":"56 sec"}
+{"t_ms":30895,"event":"map-queueing","map":"mpatha","from":"56 sec","to":"55 sec"}
+{"t_ms":31880,"event":"map-queueing","map":"mpatha","from":"55 sec","to":"54 sec"}
+{"t_ms":32880,"event":"map-queueing","map":"mpatha","from":"54 sec","to":"53 sec"}
+{"t_ms":33880,"event":"map-queueing","map":"mpatha","from":"53 sec","to":"52 sec"}
+{"t_ms":34880,"event":"map-queueing","map":"mpatha","from":"52 sec","to":"51 sec"}
+{"t_ms":35880,"event":"map-queueing","map":"mpatha","from":"51 sec","to":"50 sec"}
+{"t_ms":36880,"event":"map-queueing","map":"mpatha","from":"50 sec","to":"49 sec"}
+{"t_ms":37880,"event":"map-queueing","map":"mpatha","from":"49 sec","to":"48 sec"}
+{"t_ms":38880,"event":"map-queueing","map":"mpatha","from":"48 sec","to":"47 sec"}
+{"t_ms":39880,"event":"map-queueing","map":"mpatha","from":"47 sec","to":"46 sec"}
+{"t_ms":40880,"event":"map-queueing","map":"mpatha","from":"46 sec","to":"45 sec"}
+{"t_ms":41879,"event":"map-queueing","map":"mpatha","from":"45 sec","to":"44 sec"}
+{"t_ms":42880,"event":"map-queueing","map":"mpatha","from":"44 sec","to":"43 sec"}
+{"t_ms":43882,"event":"map-queueing","map":"mpatha","from":"43 sec","to":"42 sec"}
+{"t_ms":44880,"event":"map-queueing","map":"mpatha","from":"42 sec","to":"41 sec"}
+{"t_ms":45880,"event":"map-queueing","map":"mpatha","from":"41 sec","to":"40 sec"}
+{"t_ms":46881,"event":"map-queueing","map":"mpatha","from":"40 sec","to":"39 sec"}
+{"t_ms":47880,"event":"map-queueing","map":"mpatha","from":"39 sec","to":"38 sec"}
+{"t_ms":48880,"event":"map-queueing","map":"mpatha","from":"38 sec","to":"37 sec"}
+{"t_ms":49880,"event":"map-queueing","map":"mpatha","from":"37 sec","to":"36 sec"}
+{"t_ms":50880,"event":"map-queueing","map":"mpatha","from":"36 sec","to":"35 sec"}
+{"t_ms":51882,"event":"map-queueing","map":"mpatha","from":"35 sec","to":"34 sec"}
+{"t_ms":21879,"event":"probe-blocked","source":"vgs_pvestatd"}
+{"t_ms":21879,"event":"probe-blocked","source":"vgs_json"}
+{"t_ms":52880,"event":"map-queueing","map":"mpatha","from":"34 sec","to":"33 sec"}
+{"t_ms":53880,"event":"map-queueing","map":"mpatha","from":"33 sec","to":"32 sec"}
+{"t_ms":54880,"event":"map-queueing","map":"mpatha","from":"32 sec","to":"31 sec"}
+{"t_ms":55880,"event":"map-queueing","map":"mpatha","from":"31 sec","to":"30 sec"}
+{"t_ms":56880,"event":"map-queueing","map":"mpatha","from":"30 sec","to":"29 sec"}
+{"t_ms":57880,"event":"map-queueing","map":"mpatha","from":"29 sec","to":"28 sec"}
+{"t_ms":58880,"event":"map-queueing","map":"mpatha","from":"28 sec","to":"27 sec"}
+{"t_ms":59880,"event":"map-queueing","map":"mpatha","from":"27 sec","to":"26 sec"}
+{"t_ms":60880,"event":"map-queueing","map":"mpatha","from":"26 sec","to":"25 sec"}
+{"t_ms":61881,"event":"map-queueing","map":"mpatha","from":"25 sec","to":"12 chk"}
+{"t_ms":61881,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":61881,"event":"map-path-count","map":"mpatha","from":0,"to":1}
+{"t_ms":61881,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}
+{"t_ms":61882,"event":"probe-recovered","source":"vgs_pvestatd"}
+{"t_ms":61883,"event":"probe-recovered","source":"vgs_json"}
+{"t_ms":63880,"event":"map-path-count","map":"mpatha","from":1,"to":2}
+{"t_ms":63880,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}

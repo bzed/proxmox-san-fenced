@@ -1,0 +1,122 @@
+.TH PVE-SAN-REPLAY 1 "December 2026" "Version 0.4.0" "PVE SAN Fenced Tools"
+.SH NAME
+pve-san-replay \- replay, export and convert SAN fencing recordings
+.SH SYNOPSIS
+.B pve-san-replay
+run
+[\fB\-\-set\fR \fIkey=value\fR]...
+[\fB\-\-no\-compare\fR]
+.IR dir
+.PP
+.B pve-san-replay
+export
+.I from
+.I to
+.PP
+.B pve-san-replay
+from\-capture
+[\fB\-\-set\fR \fIkey=value\fR]...
+\fB\-\-storage\fR \fIfile\fR
+.I run
+.I out
+.SH DESCRIPTION
+.B pve-san-replay
+works on the JSON Lines recordings that
+.BR pve-san-fenced (8)
+writes with its \fB\-\-record\-dir\fR option: every poll's inputs (the raw
+\fBshow maps json\fR and \fBshow config local\fR replies, the discovery and
+PID\-directory results) and the decisions derived from them are stored as
+timestamped records.
+.PP
+The tool has three subcommands:
+.TP
+.B run
+replays a recording through a fresh decision core and compares the
+regenerated decisions against the recorded ones.
+.TP
+.B export
+writes an anonymized copy of a recording that can be published into the
+\fBtest-data/\fR directory of the project.
+.TP
+.B from\-capture
+converts a \fBpve-san-capture\fR run into the record tree the other two
+subcommands consume.
+.PP
+Neither \fBrun\fR nor \fBfrom\-capture\fR needs root, and neither writes to
+multipath, the PVE configuration or the network: they only read a recording
+and compare or rewrite it.
+.SH SUBCOMMANDS
+.SS run
+Replays the recording below \fIdir\fR: every observation record is fed to a
+fresh decision core (with the options of the recording's header, or the ones
+of \fB\-\-set\fR) and the regenerated actions are compared against the
+recorded ones. The comparison needs the record stream to be complete; a
+recording with a \fBseq\fR gap (dropped records) makes the result only a
+lower bound, and the tool reports it.
+.SS export
+Reads the recording below \fIfrom\fR, learns the real values it carries (the
+\&\fBMaps\fR map identities, the site\-chosen map aliases, the discovery VM
+names, the header host) and writes the same record stream to \fIto\fR, with
+every learned value replaced by a stable placeholder. The tree carries a
+\&\fBREADME.md\fR stub with the anonymized header record. A map name that is a
+site\-chosen alias (neither a WWID nor one of the generic \fBmpath\fR friendly
+names) is rewritten consistently everywhere it appears: the raw \fBMaps\fR
+replies, the \fBConfig\fR records, the \fBmap_\fR and \fBconfig_\fR issue keys
+and their messages, and every action and observation that carries the map name,
+so the exported tree replays into the same decisions the recording made. The
+generic friendly names are kept as they are. A recording that still leaks a
+real value is refused and the half\-written tree is removed.
+.SS from\-capture
+Builds the record stream of a \fBpve-san-capture\fR run directory and writes
+it below \fIout\fR. The storage definitions the discovery resolves against
+are given with \fB\-\-storage\fR (a \fBpvesh get /storage\fR JSON file or a
+\fBstorage.cfg\fR): the capture runs do not carry them. The \fB\-\-set\fR
+overrides replace the daemon's default decision options.
+.SH OPTIONS
+.TP
+.B \-\-set \fIkey=value\fR
+Override one decision option on top of the recording's header options;
+multiple \fB\-\-set\fR flags may be given. \fBpoll_interval\fR,
+\fBkill_margin\fR and \fBkill_timeout\fR are seconds, \fBmax_failures\fR a
+raw count. An unknown key or a non\-numeric value is an error. In
+\fBrun\fR, \fB\-\-set\fR implies \fB\-\-no\-compare\fR: the regenerated
+decisions are not the recorded ones and comparing them would be meaningless.
+.TP
+.B \-\-no\-compare
+In \fBrun\fR, regenerate the decisions without comparing them with the
+recorded ones.
+.TP
+.BI \-\-storage " file"
+In \fBfrom\-capture\fR, the storage definitions file (\fBpvesh get /storage\fR
+JSON or \fBstorage.cfg\fR text). Required.
+.SH EXIT STATUS
+.TP
+.B 0
+\fBrun\fR: the regenerated decisions match the recorded ones (or the
+comparison was disabled). \fBexport\fR and \fBfrom\-capture\fR: success.
+.TP
+.B 1
+\fBrun\fR: a read, parse or replay error, or the regenerated decisions differ
+from the recorded ones while comparing. \fBexport\fR and \fBfrom\-capture\fR:
+any error, including a refused export (a real value survived the
+anonymization).
+.TP
+.B 2
+\u\fBrun\fR: the recording is incomplete (a record is missing, a
+\&\fBseq\fR gap): the comparison is only a lower bound. This flag takes
+priority over a reported difference.
+.SH EXAMPLES
+.nf
+pve\-san\-replay run /var/lib/pve\-san\-fenced/recordings
+pve\-san\-replay run /var/lib/pve\-san\-fenced/recordings \-\-set max_failures=3
+pve\-san\-replay export test-data/captures/iscsi\-lab\-2026\-12\-07/all\-fc /tmp/export
+pve\-san\-replay from\-capture test-data/captures/iscsi\-lab\-2026\-12\-07/all\-fc \e
+    /tmp/converted \-\-storage storage.cfg
+.fi
+.SH SEE ALSO
+.BR pve-san-fenced (8),
+.BR pve-san-capture (8),
+.BR mpath-query (1),
+.BR pve-san-query (1)
+.SH AUTHOR
+Bernd Zeimetz <bernd@bzed.de>

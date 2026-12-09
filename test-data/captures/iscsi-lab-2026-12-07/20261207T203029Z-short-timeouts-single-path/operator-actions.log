@@ -1,0 +1,18 @@
+2026-12-07T20:30:23.446Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T20:30:23.462Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T20:30:23.476Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T20:30:23.491Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T20:30:23.591Z multipath.conf variant fastio2 installed, multipathd reconfigured
+2026-12-07T20:30:24.550Z ready: 2 paths active, VM 100 running as PID 71186
+2026-12-07T20:30:28.911Z iSCSI noop_out_interval 2 noop_out_timeout 2, sessions logged in again: 2 2 2 2 
+2026-12-07T20:30:29.014Z recovery_tmo: 2 2 
+2026-12-07T20:30:29.312Z capture started: scenario short-timeouts-single-path pid 85167 args: --stop-when-settled
+2026-12-07T20:30:49.330Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-07T20:31:29.349Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T20:31:54.994Z capture stopped by itself
+2026-12-07T20:31:55.094Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T20:31:55.111Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T20:31:55.126Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T20:31:55.142Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T20:31:55.440Z fetched to /var/tmp/pvesan-lab/captures/20261207T203029Z-short-timeouts-single-path
+2026-12-07T20:31:59.756Z iSCSI noop_out_interval 5 noop_out_timeout 5, sessions logged in again: 5 5 5 5 

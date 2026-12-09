@@ -1,0 +1,2 @@
+/sys/block/sda/device/state transport-offline
+/sys/block/sdc/device/state transport-offline

@@ -1,0 +1,18 @@
+2026-12-07T20:34:46.208042+00:00 pve001 kernel:  connection19:0: ping timeout of 2 secs expired, recv timeout 2, last rx 4305015489, last ping 4305017536, now 4305019584
+2026-12-07T20:34:46.208199+00:00 pve001 kernel:  connection19:0: detected conn error (1022)
+2026-12-07T20:34:46.208221+00:00 pve001 kernel:  connection20:0: ping timeout of 2 secs expired, recv timeout 2, last rx 4305015489, last ping 4305017536, now 4305019584
+2026-12-07T20:34:46.208231+00:00 pve001 kernel:  connection20:0: detected conn error (1022)
+2026-12-07T20:34:48.252195+00:00 pve001 kernel:  session19: session recovery timed out after 2 secs
+2026-12-07T20:34:48.252326+00:00 pve001 kernel:  session20: session recovery timed out after 2 secs
+2026-12-07T20:34:48.259317+00:00 pve001 kernel: sd 7:0:0:0: rejecting I/O to offline device
+2026-12-07T20:34:48.259561+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-07T20:34:48.259575+00:00 pve001 kernel: sd 8:0:0:0: rejecting I/O to offline device
+2026-12-07T20:34:48.259697+00:00 pve001 kernel: I/O error, dev sda, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-07T20:34:48.259711+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:16.
+2026-12-07T20:34:48.259721+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:0.
+2026-12-07T20:35:09.244721+00:00 pve001 kernel: sd 7:0:0:0: alua: supports implicit and explicit TPGS
+2026-12-07T20:35:09.244970+00:00 pve001 kernel: sd 7:0:0:0: alua: device naa.600140530cee5e883144db491706d008 port group 0 rel port 1
+2026-12-07T20:35:09.255788+00:00 pve001 kernel: sd 8:0:0:0: alua: supports implicit and explicit TPGS
+2026-12-07T20:35:09.256033+00:00 pve001 kernel: sd 8:0:0:0: alua: device naa.600140530cee5e883144db491706d008 port group 0 rel port 1
+2026-12-07T20:35:25.014185+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:16.
+2026-12-07T20:35:27.020031+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:0.

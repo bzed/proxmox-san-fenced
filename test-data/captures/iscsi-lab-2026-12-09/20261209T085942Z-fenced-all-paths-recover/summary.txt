@@ -1,0 +1,64 @@
+scenario: fenced-all-paths-recover
++22.322s probe vgs_json blocked
++22.322s probe vgs_pvestatd blocked
++35.324s mpatha queueing: 12 chk -> 61 sec
++35.324s mpatha dead: true
++35.324s mpatha paths: 2 -> 0
++35.324s mpatha path sda: dm_st=failed chk_st=faulty
++35.324s mpatha path sdb: dm_st=failed chk_st=faulty
++36.323s mpatha queueing: 61 sec -> 60 sec
++37.324s mpatha queueing: 60 sec -> 59 sec
++38.323s mpatha queueing: 59 sec -> 58 sec
++39.324s mpatha queueing: 58 sec -> 57 sec
++40.323s mpatha queueing: 57 sec -> 56 sec
++41.324s mpatha queueing: 56 sec -> 55 sec
++42.325s mpatha queueing: 55 sec -> 54 sec
++43.324s mpatha queueing: 54 sec -> 53 sec
++44.323s mpatha queueing: 53 sec -> 52 sec
++45.324s mpatha queueing: 52 sec -> 51 sec
++46.323s mpatha queueing: 51 sec -> 50 sec
++47.323s mpatha queueing: 50 sec -> 49 sec
++48.323s mpatha queueing: 49 sec -> 48 sec
++49.324s mpatha queueing: 48 sec -> 47 sec
++50.323s mpatha queueing: 47 sec -> 46 sec
++51.323s mpatha queueing: 46 sec -> 45 sec
++52.323s mpatha queueing: 45 sec -> 44 sec
++53.324s mpatha queueing: 44 sec -> 43 sec
++54.323s mpatha queueing: 43 sec -> 42 sec
++55.323s mpatha queueing: 42 sec -> 41 sec
++56.323s mpatha queueing: 41 sec -> 40 sec
++57.324s mpatha queueing: 40 sec -> 39 sec
++58.323s mpatha queueing: 39 sec -> 38 sec
++59.324s mpatha queueing: 38 sec -> 37 sec
++60.322s mpatha queueing: 37 sec -> 36 sec
++61.324s mpatha queueing: 36 sec -> 35 sec
++62.323s mpatha queueing: 35 sec -> 34 sec
++63.324s mpatha queueing: 34 sec -> 33 sec
++64.323s mpatha queueing: 33 sec -> 32 sec
++65.324s mpatha queueing: 32 sec -> 31 sec
++66.324s mpatha queueing: 31 sec -> 30 sec
++67.325s mpatha queueing: 30 sec -> 29 sec
++68.323s mpatha queueing: 29 sec -> 28 sec
++69.324s mpatha queueing: 28 sec -> 27 sec
++70.324s mpatha queueing: 27 sec -> 26 sec
++71.324s mpatha queueing: 26 sec -> 25 sec
++72.323s mpatha queueing: 25 sec -> 24 sec
++73.323s mpatha queueing: 24 sec -> 23 sec
++74.324s mpatha queueing: 23 sec -> 22 sec
++75.324s mpatha queueing: 22 sec -> 21 sec
++76.323s mpatha queueing: 21 sec -> 20 sec
++77.323s mpatha queueing: 20 sec -> 19 sec
++78.324s mpatha queueing: 19 sec -> 18 sec
++79.323s mpatha queueing: 18 sec -> 17 sec
++80.323s mpatha queueing: 17 sec -> 16 sec
++81.323s mpatha queueing: 16 sec -> 15 sec
++82.324s mpatha queueing: 15 sec -> 14 sec
++83.325s mpatha queueing: 14 sec -> 13 sec
++84.324s mpatha queueing: 13 sec -> 12 sec
++85.324s mpatha queueing: 12 sec -> 12 chk
++85.324s mpatha dead: false
++85.324s mpatha paths: 0 -> 2
++85.324s mpatha path sda: dm_st=active chk_st=ready
++85.324s mpatha path sdb: dm_st=active chk_st=ready
++87.324s probe vgs_json recovered
++87.324s probe vgs_pvestatd recovered

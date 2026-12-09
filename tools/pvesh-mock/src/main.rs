@@ -6,6 +6,13 @@
 //! Usage:
 //!   pvesh-mock ls /nodes/pve001/qemu --output-format json
 //!   pvesh-mock get /nodes/pve001/qemu/104/config --output-format json
+//!   pvesh-mock get /storage --output-format json
+//!
+//! The data files are read from the directory given by the
+//! PVE_SAN_TEST_DATA_DIR environment variable (default: the `test-data/pvesh`
+//! directory next to the binary). The `get /storage` query additionally
+//! honors the PVE_SAN_STORAGE_JSON override, which points it at any storage
+//! configuration file instead of the `storage.json` of the data dir.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -38,7 +45,7 @@ const DEFAULT_TEST_DATA_DIR: &str = "test-data/pvesh";
 #[derive(Parser, Debug)]
 #[command(name = "pvesh-mock")]
 #[command(author = "PVE SAN Fenced")]
-#[command(version = "0.2.0")]
+#[command(version = "0.4.0")]
 #[command(about = "Mock pvesh command for testing", long_about = None)]
 struct Cli {
     /// The command to execute (ls, get)
@@ -148,6 +155,7 @@ fn main() {
             // Get VM config
             handle_get_vm_config(vmid, &test_data_dir)
         }
+        (CommandType::Get, ["storage"]) => handle_get_storage(&test_data_dir),
         _ => {
             eprintln!(
                 "Error: Unsupported path for command: {:?}/{:?} ({:?})",
@@ -232,4 +240,15 @@ fn handle_get_vm_config(vmid: &str, test_data_dir: &std::path::Path) -> Option<S
     }
 
     None
+}
+
+fn handle_get_storage(test_data_dir: &std::path::Path) -> Option<String> {
+    // Serve the storage configuration from the data dir, unless the
+    // PVE_SAN_STORAGE_JSON override points at another file; tests use the
+    // override to serve a fixture without copying it into the data dir.
+    let filepath = match env::var_os("PVE_SAN_STORAGE_JSON") {
+        Some(path) => PathBuf::from(path),
+        None => test_data_dir.join("storage.json"),
+    };
+    fs::read_to_string(&filepath).ok()
 }

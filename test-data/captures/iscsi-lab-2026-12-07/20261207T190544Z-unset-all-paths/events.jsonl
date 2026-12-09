@@ -1,0 +1,9 @@
+{"t_ms":35906,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":35906,"event":"map-path-count","map":"mpatha","from":2,"to":0}
+{"t_ms":35906,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":35906,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":119906,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":119906,"event":"map-path-count","map":"mpatha","from":0,"to":1}
+{"t_ms":119906,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}
+{"t_ms":149905,"event":"map-path-count","map":"mpatha","from":1,"to":2}
+{"t_ms":149905,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}

@@ -1,0 +1,6 @@
+{"t_ms":11462,"event":"qemu-state","pid":49687,"from":"S","to":"R"}
+{"t_ms":12459,"event":"qemu-state","pid":49687,"from":"R","to":"S"}
+{"t_ms":35458,"event":"map-path-count","map":"mpatha","from":2,"to":1}
+{"t_ms":35458,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":86459,"event":"map-path-count","map":"mpatha","from":1,"to":2}
+{"t_ms":86459,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}

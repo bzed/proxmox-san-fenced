@@ -1,4 +1,4 @@
-.TH PVESH-MOCK 1 "September 2026" "Version 0.2.0" "PVE SAN Fenced Tools"
+.TH PVESH-MOCK 1 "September 2026" "Version 0.4.0" "PVE SAN Fenced Tools"
 .SH NAME
 pvesh-mock \- Mock pvesh CLI command for testing
 .SH SYNOPSIS
@@ -28,5 +28,8 @@ The API path to query (e.g., /nodes/pve001/qemu).
 .TP
 .B PVE_SAN_TEST_DATA_DIR
 Custom directory path to load test JSON configuration files from. If not specified, defaults to "test-data/pvesh".
+.TP
+.B PVE_SAN_STORAGE_JSON
+Path of the storage configuration file served by the \fBget /storage\fR query. If not specified, the query reads \fBstorage.json\fR from the directory given by PVE_SAN_TEST_DATA_DIR.
 .SH AUTHOR
 Bernd Zeimetz <bernd@bzed.de>

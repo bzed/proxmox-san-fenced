@@ -1,0 +1,194 @@
+.TH PVE-SAN-CAPTURE 8 "October 2026" "Version 0.4.0" "PVE SAN Fenced Tools"
+.SH NAME
+pve-san-capture \- record SAN outage behaviour on a Proxmox VE test node
+.SH SYNOPSIS
+.B pve-san-capture
+\fB\-\-scenario\fR \fIname\fR
+[\fB\-\-output\-dir\fR \fIdir\fR]
+[\fB\-\-interval\fR \fIsecs\fR]
+[\fB\-\-slow\-interval\fR \fIsecs\fR]
+[\fB\-\-probe\-timeout\fR \fIsecs\fR]
+[\fB\-\-kill\-pid\fR \fIpid\fR \fB\-\-kill\-map\fR \fImap\fR
+[\fB\-\-kill\-when\fR \fBdead\fR|\fBqueueing\-off\fR]
+[\fB\-\-kill\-delay\fR \fIsecs\fR]]
+[\fB\-\-stop\-when\-settled\fR]
+[\fB\-\-raw\fR]
+[\fB\-\-socket\fR \fIpath\fR]
+[\fB\-\-node\-name\fR \fIname\fR]
+[\fB\-\-qemu\-pid\-dir\fR \fIdir\fR]
+.SH DESCRIPTION
+.B pve-san-capture
+observes multipathd, the Fibre Channel transport, QEMU processes, pvesh, LVM
+and the journal on a Proxmox VE test node while the operator cuts FC
+\fBexternally\fR (switch ports, array mappings). It records a healthy
+baseline, samples the node until the outage has settled or the operator
+stops it, and writes timestamped, anonymized files that can be copied into
+the \fBtest-data/\fR directory of the project.
+.PP
+The tool is read-only: it never writes to devices, multipath maps or PVE
+configuration. The only side effect is the optional SIGKILL of the one
+process named with \fB\-\-kill\-pid\fR. It must be run as root.
+.PP
+No probe can hang the tool. Every data source runs with a timeout. A probe
+that exceeds it is recorded as \fBtimeout\fR, abandoned, and not started
+again until the stuck child has exited; meanwhile it is recorded as
+\fBstill-blocked\fR.
+.SH OPTIONS
+.TP
+.BI \-\-scenario " name"
+Label of the run, part of the run directory name. Allowed characters:
+letters, digits, \fB.\fR, \fB_\fR and \fB\-\fR. Required.
+.TP
+.BI \-\-output\-dir " dir"
+Directory in which the run directory is created. Default: current directory.
+.TP
+.BI \-\-interval " secs"
+Fast sampling interval (multipathd maps, FC port states, QEMU processes). Default: 1.
+.TP
+.BI \-\-slow\-interval " secs"
+Slow sampling interval (vgs, pvesh, SCSI states, PID directory). Default: 5.
+.TP
+.BI \-\-probe\-timeout " secs"
+Timeout of a single probe. Default: 30.
+.TP
+.BI \-\-kill\-pid " pid"
+Process to SIGKILL once the trigger of \fB\-\-kill\-map\fR is met. Requires \fB\-\-kill\-map\fR.
+The start time of the process is recorded at startup and checked again right
+before the signal; if it changed, the PID was reused, no signal is sent and
+\fBkill.json\fR records the refusal.
+.TP
+.BI \-\-kill\-map " map"
+Name or WWID of the multipath map the kill trigger watches.
+.TP
+.BI \-\-kill\-when " condition"
+\fBqueueing\-off\fR (default): the map stopped queueing I/O.
+\fBdead\fR: the map has no usable path left (the daemon's definition), or vanished.
+If the condition never occurs, no signal is sent and \fBkill.json\fR says why.
+.TP
+.BI \-\-kill\-delay " secs"
+Seconds between the trigger and the kill. Default: 0.
+.TP
+.B \-\-stop\-when\-settled
+After at least one failure was seen, stop once no map is counting down and no
+path is failed, and this held for 3 \(mu \fB\-\-slow\-interval\fR. Without it
+the run stops on SIGINT or SIGTERM.
+.TP
+.B \-\-raw
+Do not anonymize. Such a run must never be committed.
+.TP
+.BI \-\-socket " path"
+multipathd socket. Default: @/org/kernel/linux/storage/multipathd. Environment: PVE_SAN_SOCKET.
+.TP
+.BI \-\-node\-name " name"
+Name of this node in the cluster. Default: hostname. Environment: PVE_SAN_NODE_NAME.
+.TP
+.BI \-\-qemu\-pid\-dir " dir"
+Directory with the QEMU PID files. Default: /var/run/qemu-server. Environment: PVE_SAN_QEMU_PID_DIR.
+.TP
+.BI \-\-pvesh\-command " cmd" ", " \-\-vgs\-command " cmd" ", " \-\-lvs\-command " cmd"
+.TQ
+.BI \-\-mpath\-query\-command " cmd" ", " \-\-pve\-san\-query\-command " cmd" ", " \-\-journalctl\-command " cmd"
+.TQ
+.BI \-\-sys\-root " dir" ", " \-\-proc\-root " dir"
+For testing: replace the external commands and the sysfs/procfs roots.
+Defaults: pvesh, vgs, lvs, mpath-query, pve-san-query, journalctl, /sys, /proc.
+.SH OUTPUT
+The run directory is named \fI<UTC timestamp>\-<scenario>\fR, for example
+\fB20261022T100000Z\-all\-fc\fR:
+.nf
+meta.json        arguments, versions, start/stop, stop_reason, leak_check
+baseline/        baseline sources, one file per source; baseline/sys/ mirrors sysfs
+final/           the same sources again at the end; final/journal/*.log
+samples/<source>/<seq>\-<ms since start>.<ext>
+                 raw output of every sample
+probes.jsonl     one line per probe: duration and completed|timeout|still\-blocked|spawn\-failed
+events.jsonl     derived state changes
+kill.json        trigger, send, zombie and disappearance times (if a kill was configured);
+                 outcome killed, sent\-zombie (PID still there at the end, e.g. threads
+                 stuck in queued I/O), sent\-still\-alive, refused or not\-triggered
+summary.txt      human-readable timeline built from events.jsonl
+.fi
+.PP
+Files that correspond to existing \fBtest-data/\fR categories (for example
+\fBsamples/show_maps_json/\fR) have the same raw format.
+.SH ANONYMIZATION
+Everything written is anonymized, unless \fB\-\-raw\fR is given. Real WWIDs,
+WWPNs/WWNNs (also in the lsblk form without leading 3, upper case and
+\fBmpath\-\fR dm UUIDs), SCSI serials, node, VM, VG, LV and storage names (also
+dm-escaped and in /dev paths), tags, MAC addresses, UUIDs, IP addresses and
+array vendor/product/revision are replaced by stable placeholders in the
+style of \fBtest-data/\fR. Values that are not known in advance are caught by
+pattern scrubbers. The mapping exists in memory only.
+.PP
+The baseline records the PVE storage configuration from \fBpvesh get /storage\fR
+and from \fB/etc/pve/storage.cfg\fR; its storage IDs, volume group names and
+thin pool names are learned and anonymized like the other names.
+.PP
+Kept as they are: map names (\fBmpatha\fR), VMIDs, PIDs, dm and sd device
+names, kernel and package versions.
+.PP
+At the end the tool searches the whole run directory for every learned real
+value. A hit is printed to stderr as \fIpath:offset\fR (never the value),
+\fBmeta.json\fR records \fBleak_check: failed\fR and the exit status is 2.
+Do not publish such a run. \fB\-\-raw\fR records \fBskipped\-raw\fR.
+.SH SCENARIOS
+Suggested scenario names. Cut FC from outside while the tool runs, then stop
+it with Ctrl-C (or use \fB\-\-stop\-when\-settled\fR). Each can be run without
+and with a kill of a VM's QEMU PID.
+.TP
+.B single\-path
+One path of one LUN is cut.
+.TP
+.B one\-lun\-all\-paths
+All paths of one LUN are cut (array unmaps the LUN); other LUNs stay healthy.
+.TP
+.B all\-fc
+All FC paths of the node are cut.
+.TP
+.B luns\-sequential
+LUNs are cut one after the other.
+.TP
+.B all\-fc\-recover
+All FC paths are cut and restored; shows how paths come back.
+.PP
+Repeat the scenarios with the multipath.conf variants \fBno_path_retry queue\fR,
+\fBno_path_retry fail\fR, \fBno_path_retry\fR unset, \fBfeatures "1 queue_if_no_path"\fR
+and \fBqueue_without_daemon yes\fR. Change the file and reload multipathd between
+runs; the active configuration is recorded in \fBbaseline/show_config_local.txt\fR.
+These runs provide the data listed under "Required test data" in the VM-level
+fencing design: queueing countdown and transition to off, paths vanishing after
+dev_loss_tmo, vgs behaviour (including hangs), QEMU process states during and
+after the outage, and the reaction of PVE/HA in the journal.
+.SH NOTES
+At the default interval a \fBshow maps json\fR sample is written every second; a
+long outage with many LUNs needs a few MB per minute.
+.PP
+The \fBvgs\fR arguments of the pvestatd form were taken from the PVE LVM plugin.
+Compare them with \fBlvm_vgs\fR in /usr/share/perl5/PVE/Storage/LVMPlugin.pm on
+the test node before relying on the hang behaviour of \fBvgs_pvestatd\fR.
+The final snapshot runs its probes one after the other, each with the probe
+timeout. If sources hang during an outage, writing the summary can take a
+while; a second Ctrl-C does not shorten it.
+.SH EXIT STATUS
+.TP
+.B 0
+The run finished and the leak check passed (or \fB\-\-raw\fR).
+.TP
+.B 1
+Usage or runtime error (not root, invalid options, run directory not writable).
+.TP
+.B 2
+The run finished but real values were found in the output.
+.SH EXAMPLES
+.nf
+pve-san-capture \-\-scenario all\-fc \-\-stop\-when\-settled
+pve-san-capture \-\-scenario one\-lun\-all\-paths \-\-kill\-pid $(cat /var/run/qemu\-server/104.pid) \e
+    \-\-kill\-map mpatha \-\-kill\-when dead \-\-kill\-delay 2
+.fi
+.SH SEE ALSO
+.BR pve-san-fenced (8),
+.BR mpath-query (1),
+.BR pve-san-query (1),
+.BR multipathd (8)
+.SH AUTHOR
+Bernd Zeimetz <bernd@bzed.de>

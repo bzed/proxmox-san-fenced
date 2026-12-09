@@ -1,0 +1,10 @@
+scenario: fail-all-paths
++35.714s mpatha dead: true
++35.714s mpatha paths: 2 -> 0
++35.714s mpatha path sda: dm_st=failed chk_st=faulty
++35.714s mpatha path sdb: dm_st=failed chk_st=faulty
++80.712s mpatha dead: false
++80.712s mpatha paths: 0 -> 1
++80.712s mpatha path sdb: dm_st=active chk_st=ready
++99.714s mpatha paths: 1 -> 2
++99.714s mpatha path sda: dm_st=active chk_st=ready

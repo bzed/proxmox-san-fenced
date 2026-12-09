@@ -1,0 +1,23 @@
+2026-12-09T08:57:01.784904+00:00 pve001 pvestatd[1165]: LVM status unavailable - '/sbin/vgs' or lock acquisition timed out
+2026-12-09T08:57:01.795844+00:00 pve001 pvestatd[1165]: status update time (15.031 seconds)
+2026-12-09T08:57:15.815050+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:57:15.816433+00:00 pve001 pvestatd[1165]: status update time (14.020 seconds)
+2026-12-09T08:57:15.896820+00:00 pve001 perl[1165]: submitted notification 00000000-0000-0000-0000-000000000006 to notification queue
+2026-12-09T08:57:29.899191+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:57:29.904929+00:00 pve001 pvestatd[1165]: status update time (14.088 seconds)
+2026-12-09T08:57:43.925784+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:57:43.927482+00:00 pve001 pvestatd[1165]: status update time (14.022 seconds)
+2026-12-09T08:57:57.944862+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:57:57.950032+00:00 pve001 pvestatd[1165]: status update time (14.022 seconds)
+2026-12-09T08:58:11.966850+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:58:11.972035+00:00 pve001 pvestatd[1165]: status update time (14.022 seconds)
+2026-12-09T08:58:25.989742+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:58:25.995576+00:00 pve001 pvestatd[1165]: status update time (14.023 seconds)
+2026-12-09T08:58:40.017749+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:58:40.019386+00:00 pve001 pvestatd[1165]: status update time (14.024 seconds)
+2026-12-09T08:58:54.038960+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:58:54.044734+00:00 pve001 pvestatd[1165]: status update time (14.025 seconds)
+2026-12-09T08:59:08.066623+00:00 pve001 pvestatd[1165]: LVM status unavailable - another LVM status command is still running
+2026-12-09T08:59:08.068284+00:00 pve001 pvestatd[1165]: status update time (14.023 seconds)
+2026-12-09T08:59:21.348077+00:00 pve001 pvestatd[1165]: status update time (13.280 seconds)
+2026-12-09T08:59:31.438516+00:00 pve001 perl[1165]: submitted notification 00000000-0000-0000-0000-000000000007 to notification queue

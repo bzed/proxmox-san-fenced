@@ -1,0 +1,53 @@
+2026-12-07T19:00:52.475319+00:00 pve001 kernel:  connection6:0: ping timeout of 5 secs expired, recv timeout 5, last rx 4299375387, last ping 4299380736, now 4299385856
+2026-12-07T19:00:52.475523+00:00 pve001 kernel:  connection5:0: ping timeout of 5 secs expired, recv timeout 5, last rx 4299375386, last ping 4299380736, now 4299385856
+2026-12-07T19:00:52.475539+00:00 pve001 kernel:  connection6:0: detected conn error (1022)
+2026-12-07T19:00:52.475584+00:00 pve001 kernel:  connection5:0: detected conn error (1022)
+2026-12-07T19:00:57.596210+00:00 pve001 kernel:  session6: session recovery timed out after 5 secs
+2026-12-07T19:00:57.596385+00:00 pve001 kernel:  session5: session recovery timed out after 5 secs
+2026-12-07T19:00:57.603588+00:00 pve001 kernel: sd 6:0:0:0: rejecting I/O to offline device
+2026-12-07T19:00:57.603910+00:00 pve001 kernel: I/O error, dev sda, sector 0 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 1
+2026-12-07T19:00:57.603929+00:00 pve001 kernel: I/O error, dev sda, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-07T19:00:57.603950+00:00 pve001 kernel: I/O error, dev sda, sector 635008 op 0x1:(WRITE) flags 0xca00 phys_seg 16 prio class 2
+2026-12-07T19:00:57.603963+00:00 pve001 kernel: sd 7:0:0:0: rejecting I/O to offline device
+2026-12-07T19:00:57.604084+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-07T19:00:57.604097+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 1
+2026-12-07T19:00:57.604116+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:0.
+2026-12-07T19:00:57.604127+00:00 pve001 kernel: I/O error, dev sdb, sector 2891568 op 0x1:(WRITE) flags 0xca00 phys_seg 6 prio class 2
+2026-12-07T19:00:57.604139+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-07T19:00:57.604168+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:16.
+2026-12-07T19:00:57.604192+00:00 pve001 kernel: I/O error, dev dm-0, sector 635008 op 0x1:(WRITE) flags 0x8800 phys_seg 16 prio class 2
+2026-12-07T19:00:57.604224+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:00:57.604256+00:00 pve001 kernel: I/O error, dev dm-0, sector 2891568 op 0x1:(WRITE) flags 0x8800 phys_seg 6 prio class 2
+2026-12-07T19:01:02.632192+00:00 pve001 kernel: blk_print_req_error: 209 callbacks suppressed
+2026-12-07T19:01:02.632285+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:02.633186+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:07.633256+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:07.633369+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:09.812210+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:09.833308+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:12.633177+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:12.634168+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:17.632183+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:17.633181+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:19.891184+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:19.920196+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:22.633305+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:22.635186+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:23.519178+00:00 pve001 kernel: sd 7:0:0:0: alua: supports implicit and explicit TPGS
+2026-12-07T19:01:23.519382+00:00 pve001 kernel: sd 7:0:0:0: alua: device naa.600140530cee5e883144db491706d008 port group 0 rel port 1
+2026-12-07T19:01:24.520177+00:00 pve001 kernel: sd 6:0:0:0: alua: supports implicit and explicit TPGS
+2026-12-07T19:01:24.520401+00:00 pve001 kernel: sd 6:0:0:0: alua: device naa.600140530cee5e883144db491706d008 port group 0 rel port 1
+2026-12-07T19:01:27.633612+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:27.634189+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:29.976181+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:30.000176+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:32.637033+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:32.640206+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:37.633186+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:37.645351+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:39.068176+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:39.094180+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:42.632174+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:42.633175+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-07T19:01:42.743308+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:16.
+2026-12-07T19:02:01.760192+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:0.

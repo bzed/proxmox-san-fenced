@@ -21,18 +21,25 @@
 //! You should have received a copy of the GNU Affero General Public License
 //! along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-use log::warn;
 use lsblk::BlockDevice;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use thiserror::Error;
 
+mod protect;
 pub(crate) mod pvesh;
+mod qemu_pid;
+mod storage;
 pub(crate) mod sysfs;
+
+mod mountinfo;
 
 mod model;
 
 pub use model::{BlockDeviceInfo, SanStorageInfo, VmDisk, VmInfo};
-use model::{LsblkDevice, LsblkOutput};
+pub use protect::{lv_dm_name, Discovery, DiscoveryWarning, HostPaths, ProtectedVm};
+pub use qemu_pid::{proc_start_time, read_qemu_process, QemuProcess};
+pub use storage::{parse_storage_cfg, parse_storage_json, StorageDef, StorageKind};
 pub use sysfs::MpathDetector;
 
 /// Custom error type for the library
@@ -49,6 +56,9 @@ pub enum PveSanError {
 
     #[error("Failed to parse VM config: {0}")]
     ConfigParseError(String),
+
+    #[error("Failed to parse storage configuration: {0}")]
+    StorageConfigError(String),
 
     #[error("Failed to parse pvesh JSON output: {0}")]
     JsonParseError(String),
@@ -243,208 +253,44 @@ impl PveSanClient {
         mpath_detector: &sysfs::MpathDetector,
     ) -> PveSanResult<SanStorageInfo> {
         let node = self.config.node.clone();
-        let vms = self.list_running_vms().await?;
-
-        // Retrieve lsblk tree to build a mapping from child devices to parent mpaths
-        let mut mpath_map: HashMap<String, HashSet<String>> = HashMap::new();
-        if std::env::var("PVE_SAN_TEST_DATA_DIR").is_ok()
-            && std::env::var("PVE_SAN_SYS_PATH").is_err()
-        {
-            if let Some(json_content) = self.get_lsblk_json().await {
-                if let Ok(lsblk_output) = serde_json::from_str::<LsblkOutput>(&json_content) {
-                    if let Some(devices) = lsblk_output.blockdevices {
-                        self.build_mpath_map(&devices, &mut mpath_map);
-                    }
-                }
-            }
-        } else {
-            let prefix = std::env::var("PVE_SAN_SYS_PATH").unwrap_or_else(|_| "/sys".to_string());
-            let dev_names: Vec<String> = if std::env::var("PVE_SAN_SYS_PATH").is_ok() {
-                let mut names = Vec::new();
-                if let Ok(entries) = std::fs::read_dir(format!("{prefix}/block")) {
-                    for entry in entries.flatten() {
-                        let name = entry.file_name().to_string_lossy().to_string();
-                        if name.starts_with("dm-") {
-                            names.push(name);
-                        }
-                    }
-                }
-                names
-            } else {
-                match tokio::task::spawn_blocking(BlockDevice::list).await {
-                    Ok(Ok(devices)) => devices
-                        .into_iter()
-                        .filter(|d| d.name.starts_with("dm-"))
-                        .map(|d| d.name)
-                        .collect(),
-                    Ok(Err(e)) => {
-                        warn!("Failed to list block devices via lsblk: {e}");
-                        Vec::new()
-                    }
-                    Err(e) => {
-                        warn!("lsblk blocking task failed: {e}");
-                        Vec::new()
-                    }
-                }
-            };
-
-            for dev_name in dev_names {
-                let sys_path = format!("{prefix}/block/{dev_name}/dm/name");
-                if let Ok(mapped_name) = std::fs::read_to_string(sys_path) {
-                    let mapped_name = mapped_name.trim().to_string();
-                    let mpaths = sysfs::find_multipaths_for_dm(
-                        &dev_name,
-                        &mut HashSet::new(),
-                        mpath_detector,
-                        &prefix,
-                    );
-                    if !mpaths.is_empty() {
-                        mpath_map.insert(mapped_name, mpaths.clone());
-                        mpath_map.insert(dev_name.clone(), mpaths);
-                    }
-                }
-            }
-        }
-
-        let mut vm_infos = Vec::new();
-        let mut multipath_devices = HashMap::new();
-
-        for (vmid, status) in vms {
-            match self.get_vm_config(vmid).await {
-                Ok(config_map) => {
-                    let name = config_map
-                        .get("name")
-                        .cloned()
-                        .unwrap_or_else(|| format!("vm-{vmid}"));
-
-                    let mut disks = self.extract_disks(&config_map)?;
-                    let mut vm_mpaths = HashSet::new();
-
-                    for disk in &mut disks {
-                        let dm_name = self.storage_to_dm_name(&disk.storage);
-                        let dm_name_legacy = self.storage_to_dm_name_legacy(&disk.storage);
-                        let mut matched_mpaths = None;
-
-                        if let Some(mpaths) = mpath_map.get(&dm_name) {
-                            matched_mpaths = Some(mpaths);
-                        } else if let Some(mpaths) = mpath_map.get(&dm_name_legacy) {
-                            matched_mpaths = Some(mpaths);
-                        } else if let Some(mpaths) = mpath_map.get(&disk.storage) {
-                            matched_mpaths = Some(mpaths);
-                        } else if let Some(mpaths) = dm_name
-                            .strip_prefix("/dev/mapper/")
-                            .and_then(|name| mpath_map.get(name))
-                        {
-                            matched_mpaths = Some(mpaths);
-                        } else if let Some(mpaths) = dm_name_legacy
-                            .strip_prefix("/dev/mapper/")
-                            .and_then(|name| mpath_map.get(name))
-                        {
-                            matched_mpaths = Some(mpaths);
-                        }
-
-                        if let Some(mpaths) = matched_mpaths {
-                            let mut mpath_list: Vec<String> = mpaths.iter().cloned().collect();
-                            mpath_list.sort();
-
-                            let mapper_name = mpath_list.join(" / ");
-                            let path_name = mpath_list
-                                .iter()
-                                .map(|name| format!("/dev/mapper/{name}"))
-                                .collect::<Vec<_>>()
-                                .join(" / ");
-
-                            disk.device_mapper_name = Some(mapper_name);
-                            disk.device_path = Some(path_name);
-
-                            for mpath in mpaths {
-                                vm_mpaths.insert(mpath.clone());
-                            }
-                        }
-                    }
-
-                    if !vm_mpaths.is_empty() {
-                        let mut sorted_mpaths: Vec<String> = vm_mpaths.into_iter().collect();
-                        sorted_mpaths.sort();
-                        multipath_devices.insert(vmid.to_string(), sorted_mpaths);
-                    }
-
-                    vm_infos.push(VmInfo {
-                        vmid,
-                        name,
-                        status,
-                        disks,
-                    });
-                }
-                Err(e) => {
-                    warn!("Failed to get config for VM {vmid}: {e}");
-                    continue;
-                }
-            }
-        }
+        let sys_root =
+            PathBuf::from(std::env::var("PVE_SAN_SYS_PATH").unwrap_or_else(|_| "/sys".to_string()));
+        // The host is read through the standard roots; tests point the
+        // sysfs root at a captured tree with PVE_SAN_SYS_PATH.
+        let host_paths = protect::HostPaths {
+            sys_root,
+            proc_root: PathBuf::from("/proc"),
+            dev_root: PathBuf::from("/dev"),
+            qemu_pid_dir: PathBuf::from("/var/run/qemu-server"),
+        };
+        let (vms, multipath_devices, _warnings) = self
+            .resolve_running_vms(mpath_detector, &host_paths)
+            .await?;
 
         let block_devices = self.get_block_devices().await?;
 
         Ok(SanStorageInfo {
             node,
-            vms: vm_infos,
+            vms: vms
+                .into_iter()
+                .map(|vm| VmInfo {
+                    vmid: vm.vmid,
+                    name: vm.name,
+                    status: vm.status,
+                    disks: vm.disks,
+                })
+                .collect(),
             block_devices: Some(block_devices),
             multipath_devices: Some(multipath_devices),
         })
     }
 
-    async fn get_lsblk_json(&self) -> Option<String> {
-        if let Ok(test_data_dir) = std::env::var("PVE_SAN_TEST_DATA_DIR") {
-            let path = std::path::Path::new(&test_data_dir).join("lsblk.json");
-            std::fs::read_to_string(path).ok()
-        } else {
-            None
-        }
-    }
-
-    fn build_mpath_map(&self, devices: &[LsblkDevice], map: &mut HashMap<String, HashSet<String>>) {
-        let mut stack = vec![(devices, None)];
-
-        while let Some((devs, current_mpath)) = stack.pop() {
-            for dev in devs {
-                let next_mpath = if dev.device_type == "mpath" {
-                    Some(dev.name.as_str())
-                } else {
-                    current_mpath
-                };
-
-                if let Some(mpath) = next_mpath {
-                    map.entry(dev.name.clone())
-                        .or_default()
-                        .insert(mpath.to_string());
-                }
-
-                if let Some(children) = &dev.children {
-                    stack.push((children, next_mpath));
-                }
-            }
-        }
-    }
-
-    fn storage_to_dm_name(&self, storage: &str) -> String {
-        if let Some((vg, lv)) = storage.split_once(':') {
-            format!("{}-{}", vg.replace("-", "--"), lv.replace("-", "--"))
-        } else {
-            storage.to_string()
-        }
-    }
-
-    fn storage_to_dm_name_legacy(&self, storage: &str) -> String {
-        if let Some((vg, lv)) = storage.split_once(':') {
-            format!("{vg}-{}", lv.replace("-", "--"))
-        } else {
-            storage.to_string()
-        }
-    }
-
-    fn extract_disks(&self, config_map: &HashMap<String, String>) -> PveSanResult<Vec<VmDisk>> {
+    pub(crate) fn extract_disks(
+        &self,
+        config_map: &HashMap<String, String>,
+    ) -> PveSanResult<Vec<VmDisk>> {
         let mut disks = Vec::new();
-        let disk_prefixes = ["scsi", "virtio", "sata", "ide", "efidisk"];
+        let disk_prefixes = ["scsi", "virtio", "sata", "ide", "efidisk", "tpmstate"];
 
         let mut sorted_keys: Vec<&String> = config_map.keys().collect();
         sorted_keys.sort();
@@ -818,6 +664,10 @@ mod tests {
             "virtio0".to_string(),
             "local-lvm:vm-100-disk-2,size=20G,backup=0".to_string(),
         );
+        config_map.insert(
+            "tpmstate0".to_string(),
+            "local-lvm:vm-100-disk-3,size=4M".to_string(),
+        );
         config_map.insert("status".to_string(), "running".to_string());
         // Insert invalid/excessive disk keys to test sanitization and warning paths
         config_map.insert(
@@ -834,7 +684,7 @@ mod tests {
         );
 
         let mut disks = client.extract_disks(&config_map).unwrap();
-        assert_eq!(disks.len(), 3);
+        assert_eq!(disks.len(), 4);
 
         let mut expected_disks = vec![
             VmDisk {
@@ -852,6 +702,14 @@ mod tests {
                 device_mapper_name: None,
                 size_bytes: None,
                 metadata: Some(HashMap::new()),
+            },
+            VmDisk {
+                device_id: "tpmstate0".to_string(),
+                storage: "local-lvm:vm-100-disk-3".to_string(),
+                device_path: None,
+                device_mapper_name: None,
+                size_bytes: Some(4 * 1024 * 1024),
+                metadata: Some(HashMap::from([("size".to_string(), "4M".to_string())])),
             },
             VmDisk {
                 device_id: "virtio0".to_string(),

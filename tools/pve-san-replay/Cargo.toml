@@ -1,0 +1,13 @@
+[package]
+name = "pve-san-replay"
+version = "0.4.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+authors = ["Bernd Zeimetz <bernd@bzed.de>"]
+
+[dependencies]
+pve-san-fenced = { path = "../.." }
+libsan-anonymize = { path = "../../libsan-anonymize" }
+libpve-san = { path = "../../libpve-san" }
+clap = { workspace = true }
+serde_json = { workspace = true }

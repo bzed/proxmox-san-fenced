@@ -6,6 +6,12 @@
 # Maximum consecutive failures before fencing
 # PVE_SAN_MAX_FAILURES=6
 
+# Seconds a map must have stopped queueing I/O before its VMs are killed
+# PVE_SAN_KILL_MARGIN=5
+
+# Seconds a killed VM may stay alive before the fencing escalates to SysRq
+# PVE_SAN_KILL_TIMEOUT=30
+
 # Discovery interval in seconds
 # PVE_SAN_DISCOVERY_INTERVAL=60
 
@@ -15,8 +21,9 @@
 # SysRq character to trigger fencing (default is 's,b' for sync and reboot)
 # PVE_SAN_SYSRQ_CHAR=s,b
 
-# Set to true to run in test mode. Fencing decisions are logged but trigger_fencing
-# is never called and the daemon stays running.
+# Set to true to run in test mode. Fencing decisions are logged ("would kill ...",
+# "would escalate ...") but no process is signalled and no SysRq character is
+# written; the daemon stays running.
 # PVE_SAN_TEST_MODE=false
 
 # If set, trigger_fencing is called on a fencing decision, but instead of writing
@@ -24,9 +31,6 @@
 # code 0. Unlike PVE_SAN_TEST_MODE, the daemon does not continue running.
 # Intended for one-shot integration tests.
 # PVE_SAN_FENCE_DRY_RUN=
-
-# Set to true to enable verbose debug logging of discovered VMs, storages, and multipaths on each discovery run
-# PVE_SAN_DEBUG=false
 
 # Maximum consecutive discovery failures before extending the retry interval with exponential backoff (0 = no backoff)
 # PVE_SAN_DISCOVERY_MAX_RETRIES=5
@@ -43,8 +47,17 @@
 # Maximum size in bytes of a multipathd JSON response
 # PVE_SAN_MAX_RESPONSE_SIZE=33554432
 
-# Name of the local Proxmox VE node (default: system hostname)
+# Name of the local Proxmox VE node (default: the system hostname)
 # PVE_SAN_NODE_NAME=pve01
+
+# Directory holding the QEMU PID files of the node's VMs
+# PVE_SAN_QEMU_PID_DIR=/var/run/qemu-server
+
+# Root of the proc filesystem the daemon reads process states from
+# PVE_SAN_PROC_ROOT=/proc
+
+# Root of the sysfs filesystem the daemon reads the device-mapper topology from
+# PVE_SAN_SYS_ROOT=/sys
 
 # Command to use for Proxmox VE API queries
 # PVE_SAN_PVESH_COMMAND=pvesh
@@ -55,3 +68,12 @@
 
 # Path to write the Nagios-compatible status file
 # PVE_SAN_STATUS_FILE=/run/pve-san-fenced/status
+
+# Directory to record every poll's inputs and the decisions derived from
+# them into (JSON Lines, mode 0600); recording is off when unset
+# PVE_SAN_RECORD_DIR=
+
+# Hard size cap for the recording directory in megabytes: the oldest
+# incidents are deleted first when it is reached, then the rolling history
+# is cut (default 256)
+# PVE_SAN_RECORD_MAX_MB=256

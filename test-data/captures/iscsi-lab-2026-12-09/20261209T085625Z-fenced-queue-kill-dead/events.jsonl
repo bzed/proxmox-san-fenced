@@ -1,0 +1,12 @@
+{"t_ms":36055,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":36055,"event":"map-path-count","map":"mpatha","from":2,"to":0}
+{"t_ms":36055,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":36055,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":22054,"event":"probe-blocked","source":"vgs_json"}
+{"t_ms":22054,"event":"probe-blocked","source":"vgs_pvestatd"}
+{"t_ms":176054,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":176054,"event":"map-path-count","map":"mpatha","from":0,"to":2}
+{"t_ms":176054,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}
+{"t_ms":176054,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}
+{"t_ms":177057,"event":"probe-recovered","source":"vgs_json"}
+{"t_ms":177058,"event":"probe-recovered","source":"vgs_pvestatd"}

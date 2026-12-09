@@ -1,7 +1,8 @@
-use crate::MultipathMap;
+use crate::fencing::{MapConfig, MultipathMap, Transport};
 use log::warn;
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Token {
@@ -97,6 +98,7 @@ pub struct DeviceConfig {
     pub no_path_retry: Option<String>,
     pub fast_io_fail_tmo: Option<String>,
     pub polling_interval: Option<u64>,
+    pub queue_without_daemon: Option<bool>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -179,6 +181,7 @@ fn is_known_key(s: &str) -> bool {
             | "rr_min_io_rq"
             | "fast_io_fail_tmo"
             | "polling_interval"
+            | "queue_without_daemon"
     )
 }
 
@@ -231,6 +234,12 @@ fn parse_block(iter: &mut std::iter::Peekable<impl Iterator<Item = Token>>) -> D
                             "no_path_retry" => block.no_path_retry = Some(val),
                             "fast_io_fail_tmo" => block.fast_io_fail_tmo = Some(val),
                             "polling_interval" => block.polling_interval = val.parse::<u64>().ok(),
+                            "queue_without_daemon" => {
+                                block.queue_without_daemon = Some(matches!(
+                                    val.to_ascii_lowercase().as_str(),
+                                    "yes" | "true" | "1" | "on"
+                                ))
+                            }
                             _ => {}
                         }
                     }
@@ -338,6 +347,9 @@ fn get_merged_config_compiled(
             if device.config.polling_interval.is_some() {
                 merged.polling_interval = device.config.polling_interval;
             }
+            if device.config.queue_without_daemon.is_some() {
+                merged.queue_without_daemon = device.config.queue_without_daemon;
+            }
         }
     }
 
@@ -353,174 +365,83 @@ fn get_merged_config_compiled(
     if overrides.polling_interval.is_some() {
         merged.polling_interval = overrides.polling_interval;
     }
+    if overrides.queue_without_daemon.is_some() {
+        merged.queue_without_daemon = overrides.queue_without_daemon;
+    }
 
     merged
 }
 
-pub fn validate_merged_device_config(merged: &DeviceConfig, fencing_time_sec: u64) -> Vec<String> {
-    let mut map_warnings = Vec::new();
-
-    let polling_interval = merged.polling_interval.unwrap_or(5);
-    let min_queue_time = fencing_time_sec + 15;
-    let mut queue_time_sec: Option<u64> = None;
-
-    match merged.no_path_retry.as_deref() {
-        Some("queue") => {
-            map_warnings.push("no_path_retry is set to 'queue' (queues indefinitely). Expected a safe high numeric value: 'queue' can cause unkillable D-state processes if the node fails to fence or reboot".to_string());
-        }
-        Some(val) => {
-            if let Ok(num) = val.parse::<u64>() {
-                if num == 0 {
-                    map_warnings.push("no_path_retry is set to '0' (queueing disabled). Expected 'queue' or a safe high numeric value".to_string());
-                } else {
-                    let qt = num * polling_interval;
-                    queue_time_sec = Some(qt);
-                    if qt < min_queue_time {
-                        map_warnings.push(format!(
-                            "no_path_retry is set to '{val}', yielding a queue time of {qt}s (with {polling_interval}s polling_interval). This is too low (expected >= {min_queue_time}s to allow fencing)"
-                        ));
-                    }
-                }
-            } else if val == "fail" {
-                map_warnings.push("no_path_retry is set to 'fail' (queueing disabled). Expected 'queue' or a safe high numeric value".to_string());
-            } else {
-                map_warnings.push(format!(
-                    "no_path_retry is set to '{val}' instead of 'queue' or a safe high numeric value"
-                ));
-            }
-        }
-        None => map_warnings.push(
-            "no_path_retry is not configured (expected 'queue' or a safe high numeric value)"
-                .to_string(),
-        ),
+/// The merged multipathd config of every map of a `show maps json` reply,
+/// keyed by map name.
+///
+/// The config text is parsed once and merged per map (the device entries
+/// whose vendor/product patterns match, the overrides last); the transport
+/// comes from the sysfs device symlink of the map's first slave. Maps
+/// without a sysfs entry (or without a readable slave symlink) are
+/// [`Transport::Other`] — the trigger then cannot tell the transports apart.
+pub fn map_configs(
+    maps: &[MultipathMap],
+    config_text: &str,
+    sys_root: &Path,
+) -> BTreeMap<String, MapConfig> {
+    let parsed = parse_multipath_config(config_text);
+    let compiled = compile_devices(&parsed);
+    let mut configs: BTreeMap<String, MapConfig> = BTreeMap::new();
+    for map in maps {
+        let merged = get_merged_config_compiled(
+            &parsed.defaults,
+            &compiled,
+            &parsed.overrides,
+            map.vend.as_deref().unwrap_or(""),
+            map.prod.as_deref().unwrap_or(""),
+        );
+        configs.insert(
+            map.name.clone(),
+            MapConfig {
+                name: map.name.clone(),
+                no_path_retry: merged.no_path_retry,
+                polling_interval_s: merged.polling_interval,
+                dev_loss_tmo: merged.dev_loss_tmo,
+                fast_io_fail_tmo: merged.fast_io_fail_tmo,
+                queue_without_daemon: merged.queue_without_daemon,
+                transport: map_transport(map, sys_root),
+            },
+        );
     }
-
-    match merged.fast_io_fail_tmo.as_deref() {
-        Some("off") => {
-            map_warnings.push(
-                "fast_io_fail_tmo is set to 'off' (expected a low numeric value like 5)"
-                    .to_string(),
-            );
-        }
-        Some(val) => {
-            if let Ok(num) = val.parse::<u64>() {
-                if let Some(dev_loss) = merged
-                    .dev_loss_tmo
-                    .as_deref()
-                    .and_then(|v| v.parse::<u64>().ok())
-                {
-                    if num >= dev_loss {
-                        map_warnings.push(format!(
-                            "fast_io_fail_tmo ({num}s) must be lower than dev_loss_tmo ({dev_loss}s)"
-                        ));
-                    }
-                }
-            } else {
-                map_warnings.push(format!(
-                    "fast_io_fail_tmo is set to '{val}' instead of a low numeric value like 5"
-                ));
-            }
-        }
-        None => map_warnings.push(
-            "fast_io_fail_tmo is not configured (expected a low numeric value like 5)".to_string(),
-        ),
-    }
-
-    let min_dev_loss_tmo = fencing_time_sec + 60;
-    match merged.dev_loss_tmo.as_deref() {
-        Some("infinity") => {}
-        Some(val) => {
-            if let Ok(num) = val.parse::<u64>() {
-                if num < min_dev_loss_tmo {
-                    map_warnings.push(format!(
-                        "dev_loss_tmo is set to '{val}' which is too low (expected 'infinity' or >= {min_dev_loss_tmo})"
-                    ));
-                }
-                if let Some(qt) = queue_time_sec {
-                    if num <= qt {
-                        map_warnings.push(format!(
-                            "dev_loss_tmo ({num}s) must be strictly greater than no_path_retry queue time ({qt}s) to avoid deadlocks"
-                        ));
-                    }
-                }
-            } else {
-                map_warnings.push(format!(
-                    "dev_loss_tmo is set to '{val}' instead of 'infinity' or a safe high number"
-                ));
-            }
-        }
-        None => map_warnings.push(
-            "dev_loss_tmo is not configured (expected 'infinity' or a safe high number)"
-                .to_string(),
-        ),
-    }
-
-    map_warnings
+    configs
 }
 
-pub fn check_maps_config(
-    maps: &[MultipathMap],
-    active_luns: &HashSet<String>,
-    config_str: &str,
-    fencing_time_sec: u64,
-) {
-    let parsed_config = parse_multipath_config(config_str);
-    let compiled_devices = compile_devices(&parsed_config);
-    let mut all_warnings = Vec::new();
-
-    let monitored_maps: Vec<&MultipathMap> = maps
-        .iter()
-        .filter(|map| {
-            active_luns
-                .iter()
-                .any(|lun| crate::map_matches_active_lun(map, lun))
-        })
-        .collect();
-
-    for map in monitored_maps {
-        let vendor = map.vend.as_deref().unwrap_or("");
-        let product = map.prod.as_deref().unwrap_or("");
-
-        let merged = get_merged_config_compiled(
-            &parsed_config.defaults,
-            &compiled_devices,
-            &parsed_config.overrides,
-            vendor,
-            product,
-        );
-
-        let map_warnings = validate_merged_device_config(&merged, fencing_time_sec);
-        if !map_warnings.is_empty() {
-            all_warnings.push(format!(
-                "Map {} (vendor: {}, product: {}): {}",
-                map.name,
-                vendor,
-                product,
-                map_warnings.join(", ")
-            ));
+/// The transport of a map: the lexical target of its first slave's device
+/// symlink. The symlink points at the transport's device path; `/session` in
+/// the target means iSCSI, `/rport-` means FC, anything else (or a missing
+/// symlink) is [`Transport::Other`]. The symlink is read as-is (intermediate
+/// links are followed by the kernel, the target string is taken lexically).
+fn map_transport(map: &MultipathMap, sys_root: &Path) -> Transport {
+    let Some(sysfs) = map.sysfs.as_deref() else {
+        return Transport::Other;
+    };
+    let slaves_dir = sys_root.join("block").join(sysfs).join("slaves");
+    let Ok(entries) = std::fs::read_dir(slaves_dir) else {
+        return Transport::Other;
+    };
+    for entry in entries.flatten() {
+        // The slave entry is a symlink to the underlying block device; its
+        // `device` symlink names the transport's device path.
+        let Ok(target) = std::fs::read_link(entry.path().join("device")) else {
+            continue;
+        };
+        let target = target.to_string_lossy().to_string();
+        if target.contains("/session") {
+            return Transport::Iscsi;
         }
+        if target.contains("/rport-") {
+            return Transport::Fc;
+        }
+        // The first readable symlink decides; an unmarked target is Other.
+        return Transport::Other;
     }
-
-    for warning in &all_warnings {
-        warn!(
-            "Multipath configuration recommendation warning: {}",
-            warning
-        );
-    }
-
-    if !all_warnings.is_empty() {
-        let msg = format!(
-            "Multipath configuration recommendation warnings: {}",
-            all_warnings.join("; ")
-        );
-        crate::status::get_status_tracker().set_issue(
-            "config_warnings",
-            crate::status::StatusLevel::Warning,
-            msg,
-        );
-    } else {
-        crate::status::get_status_tracker().clear_issue("config_warnings");
-    }
+    Transport::Other
 }
 
 #[cfg(test)]
@@ -667,6 +588,7 @@ overrides {
             no_path_retry: Some("queue".to_string()),
             polling_interval: None,
             fast_io_fail_tmo: None,
+            queue_without_daemon: None,
         };
         assert_eq!(config.defaults, expected_defaults);
 
@@ -678,6 +600,7 @@ overrides {
             no_path_retry: None,
             polling_interval: None,
             fast_io_fail_tmo: None,
+            queue_without_daemon: None,
         };
         assert_eq!(config.overrides, expected_overrides);
 
@@ -697,6 +620,7 @@ overrides {
             no_path_retry: Some("queue".to_string()),
             polling_interval: None,
             fast_io_fail_tmo: None,
+            queue_without_daemon: None,
         };
         assert_eq!(merged, expected_merged);
     }
@@ -718,6 +642,7 @@ defaults {
             no_path_retry: Some("12".to_string()),
             polling_interval: None,
             fast_io_fail_tmo: None,
+            queue_without_daemon: None,
         };
         assert_eq!(config.defaults, expected_defaults);
     }
@@ -739,122 +664,141 @@ defaults {
             no_path_retry: Some("12".to_string()),
             polling_interval: Some(10),
             fast_io_fail_tmo: None,
+            queue_without_daemon: None,
         };
         assert_eq!(config.defaults, expected_defaults);
     }
 
     #[test]
-    fn test_validate_merged_device_config() {
-        let fencing_time_sec = 30; // min_queue_time = 45, min_dev_loss_tmo = 90
+    fn test_parse_multipath_config_queue_without_daemon() {
+        let config_str = r#"
+defaults {
+    queue_without_daemon yes
+}
+overrides {
+    queue_without_daemon no
+}
+"#;
+        let config = parse_multipath_config(config_str);
+        assert_eq!(config.defaults.queue_without_daemon, Some(true));
 
-        // Test: Valid numeric no_path_retry, valid infinity dev_loss_tmo and
-        // a fast_io_fail_tmo below dev_loss_tmo
-        let mut config = DeviceConfig {
-            vendor: None,
-            product: None,
-            dev_loss_tmo: Some("infinity".to_string()),
-            no_path_retry: Some("12".to_string()), // 12 * 5 = 60s (>= 45s)
-            polling_interval: Some(5),
-            fast_io_fail_tmo: Some("5".to_string()),
-        };
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings.is_empty());
+        let compiled = compile_devices(&config);
+        let merged = get_merged_config_compiled(
+            &config.defaults,
+            &compiled,
+            &config.overrides,
+            "ANY",
+            "THING",
+        );
+        // The override wins over the defaults.
+        assert_eq!(merged.queue_without_daemon, Some(false));
+    }
 
-        // Test: Valid numeric dev_loss_tmo strictly greater than queue time
-        config.dev_loss_tmo = Some("90".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings.is_empty());
+    #[test]
+    fn map_configs_merges_defaults_and_overrides() {
+        let maps = [map("mpatha", None)];
+        let text = r#"
+defaults {
+    no_path_retry 12
+    polling_interval 5
+    dev_loss_tmo 120
+}
+devices {
+    device {
+        vendor "HUAWEI"
+        product "XSG1"
+        no_path_retry 20
+    }
+}
+overrides {
+    no_path_retry queue
+}
+"#;
+        let configs = map_configs(&maps, text, Path::new("/sys"));
+        let config = configs.get("mpatha").unwrap();
+        // No vendor/product on the map: the device entry does not match.
+        assert_eq!(config.no_path_retry.as_deref(), Some("queue"));
+        assert_eq!(config.polling_interval_s, Some(5));
+        assert_eq!(config.dev_loss_tmo.as_deref(), Some("120"));
+        assert_eq!(config.transport, Transport::Other);
+    }
 
-        // Test: Invalid no_path_retry = 0
-        config.no_path_retry = Some("0".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings.iter().any(|w| w.contains("queueing disabled")));
+    #[test]
+    fn map_configs_device_entry_matches_vendor() {
+        let mut map = map("mpatha", None);
+        map.vend = Some("HUAWEI".to_string());
+        map.prod = Some("XSG1".to_string());
+        let text = r#"
+defaults {
+    no_path_retry 12
+}
+devices {
+    device {
+        vendor "HUAWEI"
+        product "XSG1"
+        no_path_retry 20
+    }
+}
+"#;
+        let configs = map_configs(&[map], text, Path::new("/sys"));
+        let config = configs.get("mpatha").unwrap();
+        assert_eq!(config.no_path_retry.as_deref(), Some("20"));
+    }
 
-        // Test: Invalid no_path_retry = fail
-        config.no_path_retry = Some("fail".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings.iter().any(|w| w.contains("queueing disabled")));
+    #[test]
+    fn map_transport_from_slave_symlink() {
+        let root = std::env::temp_dir().join(format!(
+            "pve-san-test-transport-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let slaves = root.join("block").join("dm-6").join("slaves");
+        std::fs::create_dir_all(&slaves).unwrap();
+        // The slave is the block device directory; its `device` symlink names
+        // the transport's device path (as in the generated sysfs trees).
+        let slave_dir = slaves.join("sda");
+        std::fs::create_dir_all(&slave_dir).unwrap();
+        std::os::unix::fs::symlink(
+            "/sys/devices/platform/host2/session24/target2:0:0/2:0:0:0/block/sdz",
+            slave_dir.join("device"),
+        )
+        .unwrap();
 
-        // Test: Invalid no_path_retry string
-        config.no_path_retry = Some("invalid".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("instead of 'queue' or a safe high numeric value")));
+        let config = map("mpatha", Some("dm-6"));
+        assert_eq!(map_transport(&config, &root), Transport::Iscsi);
 
-        // Test: Valid queue, invalid dev_loss_tmo string
-        config.no_path_retry = Some("queue".to_string());
-        config.dev_loss_tmo = Some("invalid".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("instead of 'infinity' or a safe high number")));
+        std::fs::remove_file(slave_dir.join("device")).unwrap();
+        std::os::unix::fs::symlink(
+            "/sys/devices/pci0000:00/0000:00:03.0/rport-1:2:3/target1:2:3/1:2:3:4/block/sdy",
+            slave_dir.join("device"),
+        )
+        .unwrap();
+        assert_eq!(map_transport(&config, &root), Transport::Fc);
 
-        // Test: Numeric dev_loss_tmo too low (< 90)
-        config.dev_loss_tmo = Some("80".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings.iter().any(|w| w.contains("which is too low")));
+        std::fs::remove_file(slave_dir.join("device")).unwrap();
+        std::os::unix::fs::symlink("/sys/block/sda", slave_dir.join("device")).unwrap();
+        assert_eq!(map_transport(&config, &root), Transport::Other);
 
-        // Test: Queue time too low (< 45)
-        config.dev_loss_tmo = Some("infinity".to_string());
-        config.no_path_retry = Some("8".to_string()); // 8 * 5 = 40s
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("yielding a queue time of 40s")));
+        // No sysfs entry at all.
+        let config = map("mpatha", None);
+        assert_eq!(map_transport(&config, &root), Transport::Other);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
-        // Test: dev_loss_tmo not strictly greater than queue time
-        config.no_path_retry = Some("20".to_string()); // 20 * 5 = 100s
-        config.dev_loss_tmo = Some("100".to_string()); // 100 <= 100
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("must be strictly greater than")));
-
-        // Test: missing dev_loss_tmo
-        config.dev_loss_tmo = None;
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("dev_loss_tmo is not configured")));
-
-        // Test: missing no_path_retry
-        config.no_path_retry = None;
-        config.dev_loss_tmo = Some("infinity".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("no_path_retry is not configured")));
-
-        // Test: no_path_retry = queue (D-state risk)
-        config.no_path_retry = Some("queue".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("no_path_retry is set to 'queue'")));
-        assert!(warnings.iter().any(|w| w.contains("D-state")));
-
-        // Test: missing fast_io_fail_tmo
-        config.fast_io_fail_tmo = None;
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("fast_io_fail_tmo is not configured")));
-
-        // Test: fast_io_fail_tmo disabled
-        config.fast_io_fail_tmo = Some("off".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("fast_io_fail_tmo is set to 'off'")));
-
-        // Test: fast_io_fail_tmo above dev_loss_tmo
-        config.fast_io_fail_tmo = Some("200".to_string());
-        config.dev_loss_tmo = Some("100".to_string());
-        let warnings = validate_merged_device_config(&config, fencing_time_sec);
-        assert!(warnings
-            .iter()
-            .any(|w| w.contains("fast_io_fail_tmo (200s) must be lower than dev_loss_tmo (100s)")));
+    fn map(name: &str, sysfs: Option<&str>) -> MultipathMap {
+        MultipathMap {
+            name: name.to_string(),
+            uuid: format!("3600000000000000000{name}"),
+            path_groups: None,
+            vend: None,
+            prod: None,
+            queueing: None,
+            features: None,
+            sysfs: sysfs.map(str::to_string),
+        }
     }
 
     #[test]
@@ -908,6 +852,7 @@ overrides {
             no_path_retry: Some("queue".to_string()),
             polling_interval: None,
             fast_io_fail_tmo: None,
+            queue_without_daemon: None,
         };
         assert_eq!(merged, expected);
 

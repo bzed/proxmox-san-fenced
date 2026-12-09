@@ -23,6 +23,8 @@ use clap::Parser;
 use std::io::{self, Write};
 use std::process;
 
+mod protection;
+
 /// Query modes for retrieving VM configurations
 #[derive(clap::ValueEnum, Clone, Debug, Copy, PartialEq, Eq)]
 enum QueryMode {
@@ -38,7 +40,7 @@ enum QueryMode {
 #[derive(Parser, Debug)]
 #[command(name = "pve-san-query")]
 #[command(author = "PVE SAN Fenced")]
-#[command(version = "0.2.0")]
+#[command(version = "0.4.0")]
 #[command(about = "Retrieve SAN/FC storage information from Proxmox VE hosts", long_about = None)]
 struct Cli {
     /// The Proxmox node name to query (optional in local-files mode)
@@ -89,67 +91,113 @@ fn main() {
         QueryMode::LocalFiles => libpve_san::PveMode::LocalFiles,
     };
 
-    // Retrieve SAN storage information
-    let result = libpve_san::get_san_storage_info_sync_with_mode(&node, pve_mode);
+    let config = match libpve_san::PveSanConfig::with_node(node) {
+        Ok(config) => config.with_mode(pve_mode),
+        Err(e) => {
+            eprintln!("Error: {e}");
+            process::exit(1);
+        }
+    };
+    let client = libpve_san::PveSanClient::new(config);
 
-    match result {
-        Ok(data) => {
-            let json_output = if cli.pretty {
-                serde_json::to_string_pretty(&data)
-            } else {
-                serde_json::to_string(&data)
-            };
+    // Discovery reads the device-mapper topology from the same sysfs root as
+    // the storage-info query and the QEMU PID files from the directory
+    // pve-san-capture uses by default.
+    let host_paths = libpve_san::HostPaths {
+        sys_root: std::env::var_os("PVE_SAN_SYS_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("/sys")),
+        proc_root: std::path::PathBuf::from("/proc"),
+        dev_root: std::path::PathBuf::from("/dev"),
+        qemu_pid_dir: std::path::PathBuf::from("/var/run/qemu-server"),
+    };
 
-            match json_output {
-                Ok(json) => {
-                    match &cli.output {
-                        Some(output_path) => {
-                            let validated_path = match validate_output_path(output_path) {
-                                Ok(p) => p,
-                                Err(err) => {
-                                    eprintln!("Invalid output path: {err}");
-                                    process::exit(1);
-                                }
-                            };
-                            if let Err(e) = std::fs::write(&validated_path, &json) {
-                                eprintln!("Error writing to file '{}': {}", output_path, e);
-                                process::exit(1);
-                            }
-                            if cli.verbose {
-                                eprintln!(
-                                    "Successfully wrote {} bytes to '{}'",
-                                    json.len(),
-                                    output_path
-                                );
-                            }
+    // Run the storage-info query and the protection discovery in one
+    // current-thread runtime. A discovery failure is fatal: the tool must not
+    // report VMs as unprotected while their protection state is unknown.
+    let (info, discovery) = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => match runtime.block_on(async {
+            let info = client.get_san_storage_info().await?;
+            let discovery = client
+                .discover(&libpve_san::MpathDetector::new(), &host_paths)
+                .await?;
+            Ok::<_, libpve_san::PveSanError>((info, discovery))
+        }) {
+            Ok(result) => result,
+            Err(e) => {
+                eprintln!("Error: {e}");
+                if cli.verbose {
+                    eprintln!("This error typically occurs when:");
+                    eprintln!("  - pvesh command is not available on this system");
+                    eprintln!("  - The Proxmox VE API is not accessible");
+                    eprintln!("  - The specified node does not exist");
+                    eprintln!("  - Network connectivity issues");
+                }
+                process::exit(1);
+            }
+        },
+        Err(e) => {
+            eprintln!("Error: Failed to create the async runtime: {e}");
+            process::exit(1);
+        }
+    };
+
+    // Annotate every VM with its protection result before serializing.
+    let mut json_data = match serde_json::to_value(&info) {
+        Ok(value) => value,
+        Err(e) => {
+            eprintln!("Error serializing to JSON: {e}");
+            process::exit(1);
+        }
+    };
+    protection::annotate(&mut json_data, &discovery);
+
+    let json_output = if cli.pretty {
+        serde_json::to_string_pretty(&json_data)
+    } else {
+        serde_json::to_string(&json_data)
+    };
+
+    match json_output {
+        Ok(json) => {
+            match &cli.output {
+                Some(output_path) => {
+                    let validated_path = match validate_output_path(output_path) {
+                        Ok(p) => p,
+                        Err(err) => {
+                            eprintln!("Invalid output path: {err}");
+                            process::exit(1);
                         }
-                        None => {
-                            // Output to stdout
-                            if let Err(e) = io::stdout().write_all(json.as_bytes()) {
-                                eprintln!("Error writing to stdout: {}", e);
-                                process::exit(1);
-                            }
-                            if cli.verbose {
-                                eprintln!("Successfully wrote {} bytes to stdout", json.len());
-                            }
-                        }
+                    };
+                    if let Err(e) = std::fs::write(&validated_path, &json) {
+                        eprintln!("Error writing to file '{}': {}", output_path, e);
+                        process::exit(1);
+                    }
+                    if cli.verbose {
+                        eprintln!(
+                            "Successfully wrote {} bytes to '{}'",
+                            json.len(),
+                            output_path
+                        );
                     }
                 }
-                Err(e) => {
-                    eprintln!("Error serializing to JSON: {}", e);
-                    process::exit(1);
+                None => {
+                    // Output to stdout
+                    if let Err(e) = io::stdout().write_all(json.as_bytes()) {
+                        eprintln!("Error writing to stdout: {}", e);
+                        process::exit(1);
+                    }
+                    if cli.verbose {
+                        eprintln!("Successfully wrote {} bytes to stdout", json.len());
+                    }
                 }
             }
         }
         Err(e) => {
-            eprintln!("Error: {}", e);
-            if cli.verbose {
-                eprintln!("This error typically occurs when:");
-                eprintln!("  - pvesh command is not available on this system");
-                eprintln!("  - The Proxmox VE API is not accessible");
-                eprintln!("  - The specified node does not exist");
-                eprintln!("  - Network connectivity issues");
-            }
+            eprintln!("Error serializing to JSON: {e}");
             process::exit(1);
         }
     }

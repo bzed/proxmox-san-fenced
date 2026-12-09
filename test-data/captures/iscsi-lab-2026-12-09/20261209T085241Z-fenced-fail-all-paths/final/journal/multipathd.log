@@ -1,0 +1,24 @@
+2026-12-09T08:53:16.287582+00:00 pve001 multipathd[333]: sda: mark as failed
+2026-12-09T08:53:16.287582+00:00 pve001 multipathd[333]: mpatha: remaining active paths: 1
+2026-12-09T08:53:16.287582+00:00 pve001 multipathd[333]: sdb: mark as failed
+2026-12-09T08:53:16.287582+00:00 pve001 multipathd[333]: mpatha: remaining active paths: 0
+2026-12-09T08:53:17.213109+00:00 pve001 multipathd[333]: mpatha: sda - path offline
+2026-12-09T08:53:17.213109+00:00 pve001 multipathd[333]: mpatha: sdb - path offline
+2026-12-09T08:53:24.213696+00:00 pve001 multipathd[333]: mpatha: sda - path offline
+2026-12-09T08:53:24.213696+00:00 pve001 multipathd[333]: mpatha: sdb - path offline
+2026-12-09T08:53:43.215140+00:00 pve001 multipathd[333]: mpatha: sda - path offline
+2026-12-09T08:53:43.215140+00:00 pve001 multipathd[333]: mpatha: sdb - path offline
+2026-12-09T08:54:02.217020+00:00 pve001 multipathd[333]: mpatha: sda - path offline
+2026-12-09T08:54:02.217020+00:00 pve001 multipathd[333]: mpatha: sdb - path offline
+2026-12-09T08:54:21.218846+00:00 pve001 multipathd[333]: mpatha: sda - path offline
+2026-12-09T08:54:21.218846+00:00 pve001 multipathd[333]: mpatha: sdb - path offline
+2026-12-09T08:54:40.220481+00:00 pve001 multipathd[333]: mpatha: sda - path offline
+2026-12-09T08:54:40.220481+00:00 pve001 multipathd[333]: mpatha: sdb - path offline
+2026-12-09T08:55:00.222165+00:00 pve001 multipathd[333]: mpatha: sda - directio checker reports path is down
+2026-12-09T08:55:00.222165+00:00 pve001 multipathd[333]: mpatha: sdb - directio checker reports path is down
+2026-12-09T08:55:20.228886+00:00 pve001 multipathd[333]: mpatha: sda - directio checker reports path is up
+2026-12-09T08:55:20.228886+00:00 pve001 multipathd[333]: 8:0: reinstated
+2026-12-09T08:55:20.228886+00:00 pve001 multipathd[333]: mpatha: remaining active paths: 1
+2026-12-09T08:55:20.228886+00:00 pve001 multipathd[333]: mpatha: sdb - directio checker reports path is up
+2026-12-09T08:55:20.228886+00:00 pve001 multipathd[333]: 8:16: reinstated
+2026-12-09T08:55:20.228886+00:00 pve001 multipathd[333]: mpatha: remaining active paths: 2

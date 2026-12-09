@@ -1,0 +1,61 @@
+Name:	kvm
+Umask:	0027
+State:	S (sleeping)
+Tgid:	9068
+Ngid:	0
+Pid:	9068
+PPid:	1
+TracerPid:	0
+Uid:	0	0	0	0
+Gid:	0	0	0	0
+FDSize:	64
+Groups:	0 
+NStgid:	9068
+NSpid:	9068
+NSpgid:	9066
+NSsid:	9066
+Kthread:	0
+VmPeak:	 1021944 kB
+VmSize:	 1021944 kB
+VmLck:	       0 kB
+VmPin:	       0 kB
+VmHWM:	  327832 kB
+VmRSS:	  313612 kB
+RssAnon:	  302740 kB
+RssFile:	   10872 kB
+RssShmem:	       0 kB
+VmData:	  723644 kB
+VmStk:	     748 kB
+VmExe:	    7044 kB
+VmLib:	   51392 kB
+VmPTE:	    1140 kB
+VmSwap:	       0 kB
+HugetlbPages:	       0 kB
+CoreDumping:	0
+THP_enabled:	1
+untag_mask:	0x5000000000000003
+Threads:	5
+SigQ:	1/31185
+SigPnd:	0000000000000000
+ShdPnd:	0000000000000000
+SigBlk:	0000000010002240
+SigIgn:	0000000000381000
+SigCgt:	0000000100004243
+CapInh:	0000000000000000
+CapPrm:	000001ffffffffff
+CapEff:	000001ffffffffff
+CapBnd:	000001ffffffffff
+CapAmb:	0000000000000000
+NoNewPrivs:	0
+Seccomp:	0
+Seccomp_filters:	0
+Speculation_Store_Bypass:	thread vulnerable
+SpeculationIndirectBranch:	conditional enabled
+Cpus_allowed:	f
+Cpus_allowed_list:	0-3
+Mems_allowed:	00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000001
+Mems_allowed_list:	0
+voluntary_ctxt_switches:	13725
+nonvoluntary_ctxt_switches:	3187
+x86_Thread_features:	
+x86_Thread_features_locked:	

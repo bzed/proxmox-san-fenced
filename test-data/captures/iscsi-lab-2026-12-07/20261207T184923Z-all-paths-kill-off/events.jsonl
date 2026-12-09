@@ -1,0 +1,76 @@
+{"t_ms":35404,"event":"map-queueing","map":"mpatha","from":"12 chk","to":"61 sec"}
+{"t_ms":35404,"event":"map-dead","map":"mpatha","dead":true}
+{"t_ms":35404,"event":"map-path-count","map":"mpatha","from":2,"to":0}
+{"t_ms":35404,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":35404,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":36405,"event":"map-queueing","map":"mpatha","from":"61 sec","to":"60 sec"}
+{"t_ms":37405,"event":"map-queueing","map":"mpatha","from":"60 sec","to":"59 sec"}
+{"t_ms":38405,"event":"map-queueing","map":"mpatha","from":"59 sec","to":"58 sec"}
+{"t_ms":39404,"event":"map-queueing","map":"mpatha","from":"58 sec","to":"57 sec"}
+{"t_ms":40405,"event":"map-queueing","map":"mpatha","from":"57 sec","to":"56 sec"}
+{"t_ms":41404,"event":"map-queueing","map":"mpatha","from":"56 sec","to":"55 sec"}
+{"t_ms":42405,"event":"map-queueing","map":"mpatha","from":"55 sec","to":"54 sec"}
+{"t_ms":43405,"event":"map-queueing","map":"mpatha","from":"54 sec","to":"53 sec"}
+{"t_ms":44405,"event":"map-queueing","map":"mpatha","from":"53 sec","to":"52 sec"}
+{"t_ms":45405,"event":"map-queueing","map":"mpatha","from":"52 sec","to":"51 sec"}
+{"t_ms":46406,"event":"map-queueing","map":"mpatha","from":"51 sec","to":"50 sec"}
+{"t_ms":47404,"event":"map-queueing","map":"mpatha","from":"50 sec","to":"49 sec"}
+{"t_ms":48405,"event":"map-queueing","map":"mpatha","from":"49 sec","to":"48 sec"}
+{"t_ms":49404,"event":"map-queueing","map":"mpatha","from":"48 sec","to":"47 sec"}
+{"t_ms":50405,"event":"map-queueing","map":"mpatha","from":"47 sec","to":"46 sec"}
+{"t_ms":51404,"event":"map-queueing","map":"mpatha","from":"46 sec","to":"45 sec"}
+{"t_ms":21404,"event":"probe-blocked","source":"vgs_pvestatd"}
+{"t_ms":21404,"event":"probe-blocked","source":"vgs_json"}
+{"t_ms":52405,"event":"map-queueing","map":"mpatha","from":"45 sec","to":"44 sec"}
+{"t_ms":53405,"event":"map-queueing","map":"mpatha","from":"44 sec","to":"43 sec"}
+{"t_ms":54405,"event":"map-queueing","map":"mpatha","from":"43 sec","to":"42 sec"}
+{"t_ms":55405,"event":"map-queueing","map":"mpatha","from":"42 sec","to":"41 sec"}
+{"t_ms":56404,"event":"map-queueing","map":"mpatha","from":"41 sec","to":"40 sec"}
+{"t_ms":57405,"event":"map-queueing","map":"mpatha","from":"40 sec","to":"39 sec"}
+{"t_ms":58405,"event":"map-queueing","map":"mpatha","from":"39 sec","to":"38 sec"}
+{"t_ms":59405,"event":"map-queueing","map":"mpatha","from":"38 sec","to":"37 sec"}
+{"t_ms":60405,"event":"map-queueing","map":"mpatha","from":"37 sec","to":"36 sec"}
+{"t_ms":61405,"event":"map-queueing","map":"mpatha","from":"36 sec","to":"35 sec"}
+{"t_ms":62405,"event":"map-queueing","map":"mpatha","from":"35 sec","to":"34 sec"}
+{"t_ms":63405,"event":"map-queueing","map":"mpatha","from":"34 sec","to":"33 sec"}
+{"t_ms":64405,"event":"map-queueing","map":"mpatha","from":"33 sec","to":"32 sec"}
+{"t_ms":65405,"event":"map-queueing","map":"mpatha","from":"32 sec","to":"31 sec"}
+{"t_ms":66404,"event":"map-queueing","map":"mpatha","from":"31 sec","to":"30 sec"}
+{"t_ms":67405,"event":"map-queueing","map":"mpatha","from":"30 sec","to":"29 sec"}
+{"t_ms":68404,"event":"map-queueing","map":"mpatha","from":"29 sec","to":"28 sec"}
+{"t_ms":69405,"event":"map-queueing","map":"mpatha","from":"28 sec","to":"27 sec"}
+{"t_ms":70404,"event":"map-queueing","map":"mpatha","from":"27 sec","to":"26 sec"}
+{"t_ms":71405,"event":"map-queueing","map":"mpatha","from":"26 sec","to":"25 sec"}
+{"t_ms":72405,"event":"map-queueing","map":"mpatha","from":"25 sec","to":"24 sec"}
+{"t_ms":73405,"event":"map-queueing","map":"mpatha","from":"24 sec","to":"23 sec"}
+{"t_ms":74405,"event":"map-queueing","map":"mpatha","from":"23 sec","to":"22 sec"}
+{"t_ms":75405,"event":"map-queueing","map":"mpatha","from":"22 sec","to":"21 sec"}
+{"t_ms":76405,"event":"map-queueing","map":"mpatha","from":"21 sec","to":"20 sec"}
+{"t_ms":77404,"event":"map-queueing","map":"mpatha","from":"20 sec","to":"19 sec"}
+{"t_ms":78405,"event":"map-queueing","map":"mpatha","from":"19 sec","to":"18 sec"}
+{"t_ms":79405,"event":"map-queueing","map":"mpatha","from":"18 sec","to":"17 sec"}
+{"t_ms":80405,"event":"map-queueing","map":"mpatha","from":"17 sec","to":"16 sec"}
+{"t_ms":81405,"event":"map-queueing","map":"mpatha","from":"16 sec","to":"15 sec"}
+{"t_ms":82405,"event":"map-queueing","map":"mpatha","from":"15 sec","to":"14 sec"}
+{"t_ms":83404,"event":"map-queueing","map":"mpatha","from":"14 sec","to":"13 sec"}
+{"t_ms":84405,"event":"map-queueing","map":"mpatha","from":"13 sec","to":"12 sec"}
+{"t_ms":85404,"event":"map-queueing","map":"mpatha","from":"12 sec","to":"11 sec"}
+{"t_ms":86405,"event":"map-queueing","map":"mpatha","from":"11 sec","to":"10 sec"}
+{"t_ms":87405,"event":"map-queueing","map":"mpatha","from":"10 sec","to":"9 sec"}
+{"t_ms":88405,"event":"map-queueing","map":"mpatha","from":"9 sec","to":"8 sec"}
+{"t_ms":89405,"event":"map-queueing","map":"mpatha","from":"8 sec","to":"7 sec"}
+{"t_ms":90405,"event":"map-queueing","map":"mpatha","from":"7 sec","to":"6 sec"}
+{"t_ms":91406,"event":"map-queueing","map":"mpatha","from":"6 sec","to":"5 sec"}
+{"t_ms":92405,"event":"map-queueing","map":"mpatha","from":"5 sec","to":"4 sec"}
+{"t_ms":93405,"event":"map-queueing","map":"mpatha","from":"4 sec","to":"3 sec"}
+{"t_ms":94406,"event":"map-queueing","map":"mpatha","from":"3 sec","to":"2 sec"}
+{"t_ms":95405,"event":"map-queueing","map":"mpatha","from":"2 sec","to":"1 sec"}
+{"t_ms":96405,"event":"map-queueing","map":"mpatha","from":"1 sec","to":"off"}
+{"t_ms":96405,"event":"probe-recovered","source":"vgs_json"}
+{"t_ms":96405,"event":"probe-recovered","source":"vgs_pvestatd"}
+{"t_ms":97405,"event":"qemu-state","pid":49687,"from":"S","to":null}
+{"t_ms":237405,"event":"map-queueing","map":"mpatha","from":"off","to":"12 chk"}
+{"t_ms":237405,"event":"map-dead","map":"mpatha","dead":false}
+{"t_ms":237405,"event":"map-path-count","map":"mpatha","from":0,"to":2}
+{"t_ms":237405,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}
+{"t_ms":237405,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}

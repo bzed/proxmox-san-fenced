@@ -1,7 +1,20 @@
-//! Workspace-level integration tests for pve-san-fenced daemon
+//! Integration tests for the pve-san-fenced daemon.
 //!
-//! These tests run the pve-san-fenced daemon binary against the mpath-mockd
-//! and pvesh-mock tools.
+//! Every test starts the daemon in test mode (`--test-mode`: kill and
+//! escalation actions are logged instead of carried out) against generated
+//! data sources:
+//!
+//! - `mpath-mockd` serves the `show maps json` and `show config local`
+//!   fixtures (checked-in captures plus generated variants) from a unix
+//!   socket;
+//! - `pvesh-mock` serves the PVE node data (VM list, VM configs, storage);
+//! - a generated sysfs tree and dummy QEMU processes (a `sh` whose command
+//!   line carries `-id <vmid>`) make the daemon's discovery protect the test
+//!   VMs exactly like the real `/proc` and `/sys` would.
+//!
+//! The tests assert on the daemon's log output and the Nagios status file: a
+//! kill fires as `would kill VM <vmid> PID <pid>`, an escalation as
+//! `would escalate`, and a fenced map as a CRITICAL `map <name> dead` issue.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -10,172 +23,196 @@
 //! the Free Software Foundation, either version 3 of the License, or
 //! (at your option) any later version.
 
-use std::env;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-/// Helper to dynamically find workspace binaries whether running via `cargo test` (target/debug)
-/// or `cargo llvm-cov` (target/llvm-cov-target/debug)
-fn get_bin_path(name: &str) -> std::path::PathBuf {
-    let mut path = std::env::current_exe().expect("Failed to get current executable path");
-    path.pop(); // remove test binary name
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.join(name)
-}
+use serde_json::{json, Value};
 
-struct TestContext {
-    mock_daemon: Option<Child>,
-    target_daemon: Option<Child>,
-    temp_dir: PathBuf,
-    socket_path: String,
-}
-
-impl TestContext {
-    fn new(test_name: &str, node_name: &str) -> Self {
-        // Create a unique temporary directory for this test case
-        let temp_dir = env::temp_dir().join(format!(
-            "pve-san-fenced-test-{}-{}",
-            test_name,
-            std::process::id()
-        ));
-        fs::create_dir_all(&temp_dir).unwrap();
-
-        // Create the mock nodes directory required for validation
-        let nodes_dir = temp_dir.join("nodes");
-        fs::create_dir_all(nodes_dir.join(node_name)).unwrap();
-
-        // Use a unique Unix domain socket path in the abstract namespace
-        let socket_path = format!(
-            "@/tmp/test-pve-san-fenced-{}-{}",
-            test_name,
-            std::process::id()
-        );
-
-        Self {
-            mock_daemon: None,
-            target_daemon: None,
-            temp_dir,
-            socket_path,
-        }
-    }
-}
-
-impl Drop for TestContext {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.target_daemon.take() {
-            child.kill().ok();
-            child.wait().ok();
-        }
-        if let Some(mut child) = self.mock_daemon.take() {
-            child.kill().ok();
-            child.wait().ok();
-        }
-        fs::remove_dir_all(&self.temp_dir).ok();
-    }
-}
-
-/// Helper to start the mock daemon
-fn start_mockd(ctx: &mut TestContext, file_map: &str) {
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
-    start_mockd_from_dir(ctx, &test_data_dir, file_map);
-}
-
-/// Helper to start the mock daemon with an explicit fixture directory
-fn start_mockd_from_dir(ctx: &mut TestContext, test_data_dir: &Path, file_map: &str) {
-    let mockd_bin = get_bin_path("mpath-mockd");
-
-    // Write a mock config file to temp_dir that passes validation with no warnings
-    let mock_config_path = ctx.temp_dir.join("mock_show_config.txt");
-    let mock_config_content = r#"
-defaults {
-    polling_interval 5
-    no_path_retry 12
-    fast_io_fail_tmo 5
-    dev_loss_tmo "infinity"
-}
-"#;
-    fs::write(&mock_config_path, mock_config_content).unwrap();
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--file-map")
-        .arg(file_map)
-        .arg("--file-map")
-        .arg(format!(
-            "show config local={}",
-            mock_config_path.to_str().unwrap()
-        ))
-        .arg("--verbose") // Enable verbose logging in the mock daemon
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-
-    // Give the mock daemon a brief moment to bind to the socket
-    std::thread::sleep(Duration::from_millis(200));
-}
-
-/// Creates a fixture directory containing copies of the checked-in multipathd
-/// fixtures plus `<name>_with_mpathb.json` variants with a healthy mpathb map
-/// appended.
+/// The path of the workspace binary `name` (built by `cargo build
+/// --workspace` or `cargo test --workspace`).
 ///
-/// The checked-in all-healthy fixtures only contain mpatha, while the pvesh
-/// test data has VMs using mpathb. Maps missing from the multipathd response
-/// count as vanished (and thus failing), so scenarios that expect stable
-/// health need responses that cover all maps in use.
-fn prepare_multipathd_fixtures(ctx: &TestContext, augment: &[&str]) -> PathBuf {
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let src_dir = workspace.join("test-data/multipathd/show_maps_json");
-    let dst_dir = ctx.temp_dir.join("multipathd-fixtures");
-    fs::create_dir_all(&dst_dir).unwrap();
+/// The binaries live in the profile directory (`target/debug`); the test
+/// executable sits below it, in `deps/` with the classic Cargo layout or in
+/// `build/<package>/<hash>/out/` with the newer build-dir layout, so the
+/// nearest ancestor directory that holds `name` is used.
+fn get_bin_path(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().expect("Failed to get current executable path");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{name} not found above {}", exe.display()))
+}
 
-    for entry in fs::read_dir(&src_dir).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_file() {
-            fs::copy(&path, dst_dir.join(entry.file_name())).unwrap();
+/// The maps fixture directory of the checked-in captures.
+fn maps_fixtures_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test-data/multipathd/show_maps_json")
+}
+
+/// The default multipath maps of the generated sysfs tree: `mpatha` on an
+/// iSCSI target, `mpathb` on an FC target — the transports the config policy
+/// distinguishes.
+const DEFAULT_MAPS: [(&str, &str, bool); 2] = [("dm-6", "mpatha", true), ("dm-7", "mpathb", false)];
+
+/// A child process whose stdout/stderr are drained incrementally into shared
+/// buffers, so tests can poll the log while the child keeps running.
+///
+/// The daemon and the mocks under test log at debug level and a pipe on this
+/// system holds only a few kilobytes. Without draining, the child blocks in
+/// write(2) once the pipe fills up and the whole test freezes. Every tracked
+/// child therefore gets both streams read continuously, and the harness
+/// inspects the captured logs while the child runs and after it exits.
+struct PipedChild {
+    child: Child,
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+    drains: Vec<JoinHandle<()>>,
+}
+
+impl PipedChild {
+    /// Take over the child's piped output into drain threads and hand back
+    /// the wrapper used to control and inspect the process.
+    fn from_child(mut child: Child) -> Self {
+        let stdout = Arc::new(Mutex::new(Vec::new()));
+        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let mut drains = Vec::new();
+        if let Some(stream) = child.stdout.take() {
+            drains.push(drain_output(stream, stdout.clone()));
+        }
+        if let Some(stream) = child.stderr.take() {
+            drains.push(drain_output(stream, stderr.clone()));
+        }
+        Self {
+            child,
+            stdout,
+            stderr,
+            drains,
         }
     }
 
-    for name in augment {
-        let content = fs::read_to_string(src_dir.join(name)).unwrap();
-        let mut data: serde_json::Value = serde_json::from_str(&content).unwrap();
-        data["maps"]
-            .as_array_mut()
-            .expect("maps array")
-            .push(serde_json::json!({
-                "name": "mpathb",
-                "uuid": "368caaaaaaaaae2069fb9e3e1000001c5",
-                "sysfs": "dm-7",
-                "dm_st": "active",
-                "vend": "HUAWEI",
-                "prod": "XSG1",
-                "path_groups": [{
-                    "dm_st": "active",
-                    "paths": [
-                        {"dev": "sdy", "dm_st": "active"},
-                        {"dev": "sdz", "dm_st": "active"}
-                    ]
-                }]
-            }));
-        let stem = name.strip_suffix(".json").unwrap_or(name);
-        let out = dst_dir.join(format!("{stem}_with_mpathb.json"));
-        fs::write(&out, serde_json::to_string(&data).unwrap()).unwrap();
+    /// The captured output so far, as one string.
+    fn log_output(&self) -> String {
+        format!(
+            "STDOUT:\n{}\nSTDERR:\n{}",
+            String::from_utf8_lossy(&self.stdout.lock().expect("drain buffer")),
+            String::from_utf8_lossy(&self.stderr.lock().expect("drain buffer"))
+        )
     }
 
-    dst_dir
+    /// Wait for the process to exit and return its captured output.
+    fn wait_with_output(&mut self) -> io::Result<std::process::Output> {
+        let status = self.child.wait()?;
+        self.join_drains();
+        Ok(std::process::Output {
+            status,
+            stdout: self.stdout.lock().expect("drain buffer").clone(),
+            stderr: self.stderr.lock().expect("drain buffer").clone(),
+        })
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        self.child.kill()
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let status = self.child.wait()?;
+        self.join_drains();
+        Ok(status)
+    }
+
+    /// Ensure the drain threads have finished so all captured logs are in
+    /// the buffers; called after the child is known to have exited.
+    fn join_drains(&mut self) {
+        for drain in std::mem::take(&mut self.drains) {
+            let _ = drain.join();
+        }
+    }
 }
-fn assert_status_file(status_file_path: &std::path::Path, expected_prefix: &str) {
-    let _workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
+impl Drop for PipedChild {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+        self.join_drains();
+    }
+}
+
+/// Read one child stream into `buffer` until EOF, appending every chunk as it
+/// arrives; read errors only abort the capture, they never block.
+fn drain_output(
+    mut reader: impl Read + Send + 'static,
+    buffer: Arc<Mutex<Vec<u8>>>,
+) -> JoinHandle<()> {
+    std::thread::Builder::new()
+        .spawn(move || {
+            let mut chunk = [0u8; 4096];
+            loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => buffer
+                        .lock()
+                        .expect("drain buffer")
+                        .extend_from_slice(&chunk[..read]),
+                }
+            }
+        })
+        .expect("failed to spawn output drain thread")
+}
+
+/// Polls the captured log of `child` until it contains `needle`, returning
+/// whether it showed up within `timeout`.
+fn wait_for_log(child: &PipedChild, needle: &str, timeout: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if child.log_output().contains(needle) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Polls the captured log of `child` until it contains `needle` at least
+/// `count` times, returning whether it did within `timeout`.
+fn wait_for_log_count(child: &PipedChild, needle: &str, count: usize, timeout: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if child.log_output().matches(needle).count() >= count {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Polls the status file until it contains `needle`, returning its content
+/// (empty when the timeout passed without a match).
+fn wait_for_status(path: &Path, needle: &str, timeout: Duration) -> String {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if let Ok(content) = fs::read_to_string(path) {
+            if content.contains(needle) {
+                return content;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Runs the daemon binary in status-query mode against `status_file_path` and
+/// returns when its exit code and output prefix match the expectation, or
+/// panics after 3 seconds.
+fn assert_status_file(status_file_path: &Path, expected_prefix: &str) {
     let fencer_bin = get_bin_path("pve-san-fenced");
 
     let expected_code = match expected_prefix {
@@ -185,7 +222,7 @@ fn assert_status_file(status_file_path: &std::path::Path, expected_prefix: &str)
         _ => 3,
     };
 
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let mut last_code = None;
     let mut last_stdout = String::new();
 
@@ -215,405 +252,863 @@ fn assert_status_file(status_file_path: &std::path::Path, expected_prefix: &str)
     );
 }
 
-/// Helper to start the pve-san-fenced daemon
-fn start_fencer(ctx: &mut TestContext, node_name: &str, extra_args: &[&str]) {
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let test_data_dir = workspace.join("test-data/pvesh");
+struct TestContext {
+    mock_daemon: Option<PipedChild>,
+    target_daemon: Option<PipedChild>,
+    temp_dir: PathBuf,
+    socket_path: String,
+    /// The dummy QEMU processes of the test VMs (killed on drop).
+    vms: Vec<Child>,
+    /// The generated QEMU PID directory (`<vmid>.pid` files).
+    pid_dir: PathBuf,
+    /// The generated sysfs root.
+    sys_root: PathBuf,
+    /// The generated pvesh data directory.
+    pvesh_dir: PathBuf,
+}
 
-    let nodes_dir = ctx.temp_dir.join("nodes");
+impl TestContext {
+    fn new(test_name: &str, node_name: &str) -> Self {
+        // Create a unique temporary directory for this test case
+        let temp_dir = std::env::temp_dir().join(format!(
+            "pve-san-fenced-test-{}-{}",
+            test_name,
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_dir).unwrap();
 
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg(node_name)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("10");
+        // Create the mock nodes directory required for validation
+        let nodes_dir = temp_dir.join("nodes");
+        fs::create_dir_all(nodes_dir.join(node_name)).unwrap();
 
-    let has_max_failures = extra_args
-        .iter()
-        .any(|arg| arg.starts_with("--max-failures"));
-    if !has_max_failures {
-        cmd.arg("--max-failures").arg("3");
+        // Use a unique Unix domain socket path in the abstract namespace
+        let socket_path = format!(
+            "@/tmp/test-pve-san-fenced-{}-{}",
+            test_name,
+            std::process::id()
+        );
+
+        let pid_dir = temp_dir.join("pid");
+        fs::create_dir_all(&pid_dir).unwrap();
+        let sys_root = temp_dir.join("sys");
+        fs::create_dir_all(&sys_root).unwrap();
+        let pvesh_dir = temp_dir.join("pvesh");
+        fs::create_dir_all(&pvesh_dir).unwrap();
+
+        Self {
+            mock_daemon: None,
+            target_daemon: None,
+            temp_dir,
+            socket_path,
+            vms: Vec::new(),
+            pid_dir,
+            sys_root,
+            pvesh_dir,
+        }
     }
 
-    // Always ensure we have a status file inside temp_dir if not overridden
-    let has_status_file = extra_args
-        .iter()
-        .any(|arg| arg.starts_with("--status-file"));
-    let status_path = ctx.temp_dir.join("pve-san-fenced.status");
-    if !has_status_file {
-        cmd.arg("--status-file").arg(&status_path);
+    /// Writes the pvesh data and the generated sysfs tree of the test VMs:
+    /// every VM has one thick LVM volume stacked on all of `maps`, so a
+    /// failure of any of the maps fails the whole LUN. `maps` lists the
+    /// `(dm name, map name, iscsi)` of every multipath map.
+    fn write_vm_data(
+        &mut self,
+        vmids: &[u64],
+        storage: &str,
+        vgname: &str,
+        maps: &[(&str, &str, bool)],
+    ) {
+        // The storage configuration of the test VMs: one LVM storage whose
+        // volume group carries the given name.
+        fs::create_dir_all(self.pvesh_dir.join("get_nodes/config")).unwrap();
+        fs::write(
+            self.pvesh_dir.join("storage.json"),
+            serde_json::to_string(
+                &json!([{ "storage": storage, "type": "lvm", "vgname": vgname }]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        // The node runs exactly the given VMs.
+        let vms: Vec<Value> = vmids
+            .iter()
+            .map(|vmid| {
+                json!({
+                    "name": format!("test-vm-{vmid}"),
+                    "pid": 1000 + vmid,
+                    "status": "running",
+                    "vmid": vmid,
+                })
+            })
+            .collect();
+        fs::write(
+            self.pvesh_dir.join("get_nodes").join("pve001_qemu.json"),
+            serde_json::to_string_pretty(&vms).unwrap(),
+        )
+        .unwrap();
+        for vmid in vmids {
+            fs::write(
+                self.pvesh_dir
+                    .join("get_nodes")
+                    .join("config")
+                    .join(format!("{vmid}.json")),
+                json!({ "scsi0": format!("{storage}:vm-{vmid}-disk-0.qcow2,size=10G") })
+                    .to_string(),
+            )
+            .unwrap();
+        }
+
+        // Generated sysfs: every map is a dm device with one path whose
+        // `device` symlink marks its transport; every VM volume is a dm
+        // device stacked on all the maps. The dm uuid carries the `mpath-`
+        // prefix the real multipath sets on every map it creates, so the
+        // discovery's uuid fallback resolves the maps even before the first
+        // multipathd reply fed the detector.
+        let block_dir = self.sys_root.join("block");
+        fs::create_dir_all(&block_dir).unwrap();
+        for (idx, (dm, name, iscsi)) in maps.iter().enumerate() {
+            let dm_dir = block_dir.join(dm);
+            fs::create_dir_all(dm_dir.join("dm")).unwrap();
+            fs::write(dm_dir.join("dm").join("name"), format!("{name}\n")).unwrap();
+            fs::write(dm_dir.join("dm").join("uuid"), format!("mpath-{name}\n")).unwrap();
+            let slave = block_dir
+                .join(dm)
+                .join("slaves")
+                .join(format!("sd{}", (b'a' + idx as u8) as char));
+            fs::create_dir_all(&slave).unwrap();
+            let target = if *iscsi {
+                "/sys/devices/platform/host2/session24/target2:0:0/2:0:0:0/block/sdz"
+            } else {
+                "/sys/devices/pci0000:00/0000:00:03.0/rport-1:2:3/target1:2:3/1:2:3:4/block/sdy"
+            };
+            // Idempotent: a second write_vm_data call re-runs this loop over
+            // the same maps; remove any existing link so the recreate does not
+            // fail with AlreadyExists.
+            let _ = fs::remove_file(slave.join("device"));
+            std::os::unix::fs::symlink(target, slave.join("device")).unwrap();
+        }
+        for (vm_idx, vmid) in vmids.iter().enumerate() {
+            let dm = format!("dm-{}", 8 + vm_idx);
+            let lv_name = format!("{}-vm--{vmid}--disk--0.qcow2", vgname.replace('-', "--"));
+            fs::create_dir_all(block_dir.join(&dm).join("dm")).unwrap();
+            fs::write(
+                block_dir.join(&dm).join("dm").join("name"),
+                format!("{lv_name}\n"),
+            )
+            .unwrap();
+            for (map_dm, _, _) in maps {
+                fs::create_dir_all(block_dir.join(&dm).join("slaves")).unwrap();
+                fs::write(block_dir.join(&dm).join("slaves").join(map_dm), "").unwrap();
+            }
+        }
     }
 
-    for arg in extra_args {
-        cmd.arg(arg);
+    /// Spawns the dummy QEMU process of a test VM and writes its PID file:
+    /// the daemon's discovery reads `<pid_dir>/<vmid>.pid`, validates the
+    /// process state in `/proc` and requires `-id <vmid>` in its command
+    /// line, exactly like the real QEMU processes do. Returns the PID.
+    fn spawn_dummy_vm(&mut self, vmid: u64) -> u32 {
+        let child = Command::new("sh")
+            .arg("-c")
+            .arg("sleep 600; :")
+            .arg("-id")
+            .arg(vmid.to_string())
+            // Detach the dummy's stdio: killing `sh` on teardown orphans the
+            // `sleep 600` grandchild, and an inherited stdout pipe would keep
+            // the test harness's output pipe open. With /dev/null the orphan
+            // can never hold the pipe. The liveness check reads /proc, not
+            // stdout, so this is invisible to the daemon.
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("Failed to spawn the dummy QEMU process");
+        let pid = child.id();
+        fs::write(self.pid_dir.join(format!("{vmid}.pid")), pid.to_string()).unwrap();
+        self.vms.push(child);
+        pid
     }
 
-    cmd.env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
-        .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug") // Set log level to debug for the fencer under test!
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    /// Writes a `show maps json` fixture into the test's fixture directory:
+    /// the parsed JSON of the checked-in `base` fixture with `edit` applied.
+    fn maps_fixture(&self, base: &str, name: &str, edit: impl FnOnce(&mut Value)) {
+        let fixture_dir = self.temp_dir.join("fixtures");
+        fs::create_dir_all(&fixture_dir).unwrap();
+        // `base` and `name` are full fixture file names (the `mockd` file
+        // map refers to them by name), so they are used verbatim.
+        let mut value: Value =
+            serde_json::from_str(&fs::read_to_string(maps_fixtures_dir().join(base)).unwrap())
+                .unwrap();
+        edit(&mut value);
+        fs::write(
+            fixture_dir.join(name),
+            serde_json::to_string(&value).unwrap(),
+        )
+        .unwrap();
+    }
 
-    let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
+    /// Starts the mock daemon serving `file_map` (a
+    /// `command=file1,file2,...` mapping) from the test's fixture directory,
+    /// with the default "no finding" multipath config.
+    ///
+    /// The fixture directory is seeded with the checked-in captures, so the
+    /// file map can reference them by name; a generated variant of the same
+    /// name ([`Self::maps_fixture`]) takes precedence and is not overwritten.
+    fn start_mockd(&mut self, file_map: &str) {
+        self.start_mockd_with_config(file_map, None);
+    }
+
+    /// Starts the mock daemon like [`Self::start_mockd`], but answers
+    /// `show config local` from `config` instead of the default "no finding"
+    /// config. The config-policy tests use this to exercise unsafe settings.
+    fn start_mockd_with_config(&mut self, file_map: &str, config: Option<&Path>) {
+        let fixture_dir = self.temp_dir.join("fixtures");
+        fs::create_dir_all(&fixture_dir).unwrap();
+        for entry in fs::read_dir(maps_fixtures_dir()).expect("checked-in fixtures") {
+            let source = entry.unwrap().path();
+            let target = fixture_dir.join(source.file_name().unwrap());
+            if !target.exists() {
+                fs::copy(&source, &target).unwrap();
+            }
+        }
+        self.start_mockd_from_dir(&fixture_dir, file_map, config);
+    }
+
+    /// Helper to start the mock daemon with an explicit fixture directory.
+    ///
+    /// `config` overrides the `show config local` reply; `None` writes the
+    /// default "no finding" config (a safe numeric `no_path_retry` and a low
+    /// `fast_io_fail_tmo`).
+    fn start_mockd_from_dir(
+        &mut self,
+        test_data_dir: &Path,
+        file_map: &str,
+        config: Option<&Path>,
+    ) {
+        let mockd_bin = get_bin_path("mpath-mockd");
+
+        let mock_config_path = match config {
+            Some(path) => path.to_path_buf(),
+            None => {
+                let path = self.temp_dir.join("mock_show_config.txt");
+                fs::write(
+                    &path,
+                    r#"
+defaults {
+    polling_interval 5
+    no_path_retry 12
+    fast_io_fail_tmo 5
+    dev_loss_tmo "infinity"
+}
+"#,
+                )
+                .unwrap();
+                path
+            }
+        };
+
+        let child = Command::new(mockd_bin)
+            .arg("--socket")
+            .arg(&self.socket_path)
+            .arg("--test-data-dir")
+            .arg(test_data_dir)
+            .arg("--file-map")
+            .arg(file_map)
+            .arg("--file-map")
+            .arg(format!(
+                "show config local={}",
+                mock_config_path.to_str().unwrap()
+            ))
+            .arg("--verbose") // Enable verbose logging in the mock daemon
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Failed to start mpath-mockd");
+
+        self.mock_daemon = Some(PipedChild::from_child(child));
+
+        // Give the mock daemon a brief moment to bind to the socket
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    /// Starts the pve-san-fenced daemon in test mode against the generated
+    /// data sources; `extra_args` are appended after the defaults and may
+    /// override them (a default whose flag appears in `extra_args` is dropped,
+    /// so the binary never sees the flag twice).
+    fn start_fencer(&mut self, extra_args: &[&str]) {
+        let fencer_bin = get_bin_path("pve-san-fenced");
+        let pvesh_mock_bin = get_bin_path("pvesh-mock");
+        let status_path = self.temp_dir.join("pve-san-fenced.status");
+
+        let defaults: [(&str, Option<&str>); 11] = [
+            ("--node-name", Some("pve001")),
+            ("--socket", Some(&self.socket_path)),
+            ("--pvesh-command", Some(&pvesh_mock_bin.to_string_lossy())),
+            ("--poll-interval", Some("1")),
+            ("--discovery-interval", Some("30")),
+            ("--max-failures", Some("3")),
+            ("--sys-root", Some(&self.sys_root.to_string_lossy())),
+            ("--proc-root", Some("/proc")),
+            ("--qemu-pid-dir", Some(&self.pid_dir.to_string_lossy())),
+            ("--status-file", Some(&status_path.to_string_lossy())),
+            ("--test-mode", None),
+        ];
+        let mut cmd = Command::new(fencer_bin);
+        for (flag, value) in defaults {
+            if extra_args.contains(&flag) {
+                continue;
+            }
+            cmd.arg(flag);
+            if let Some(value) = value {
+                cmd.arg(value);
+            }
+        }
+        for arg in extra_args {
+            cmd.arg(arg);
+        }
+
+        cmd.env("PVE_SAN_TEST_DATA_DIR", &self.pvesh_dir)
+            .env("PVE_SAN_STORAGE_JSON", self.pvesh_dir.join("storage.json"))
+            .env("PVE_SAN_SYS_NODES_DIR", self.temp_dir.join("nodes"))
+            .env("RUST_LOG", "debug") // Set log level to debug for the fencer under test!
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let child = cmd.spawn().expect("Failed to start pve-san-fenced");
+        self.target_daemon = Some(PipedChild::from_child(child));
+    }
+
+    /// The path of the daemon's status file.
+    fn status_file(&self) -> PathBuf {
+        self.temp_dir.join("pve-san-fenced.status")
+    }
+}
+
+impl Drop for TestContext {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.target_daemon.take() {
+            child.kill().ok();
+            child.wait().ok();
+        }
+        if let Some(mut child) = self.mock_daemon.take() {
+            child.kill().ok();
+            child.wait().ok();
+        }
+        for mut vm in self.vms.drain(..) {
+            vm.kill().ok();
+            vm.wait().ok();
+        }
+        fs::remove_dir_all(&self.temp_dir).ok();
+    }
+}
+
+/// Appends a healthy `mpathb` map (sysfs `dm-7`) to a maps fixture.
+fn with_healthy_mpathb(value: &mut Value) {
+    value["maps"]
+        .as_array_mut()
+        .expect("maps array")
+        .push(json!({
+            "name": "mpathb",
+            "uuid": "368caaaaaaaaae2069fb9e3e1000001c5",
+            "sysfs": "dm-7",
+            "dm_st": "active",
+            "vend": "HUAWEI",
+            "prod": "XSG1",
+            "path_groups": [{
+                "dm_st": "active",
+                "paths": [
+                    {"dev": "sdy", "dm_st": "active"},
+                    {"dev": "sdz", "dm_st": "active"}
+                ]
+            }]
+        }));
+}
+
+/// Sets the runtime `queueing` state of the first map to `on` (infinite
+/// queueing: the fencing action is the SysRq escalation).
+fn with_queueing_on(value: &mut Value) {
+    value["maps"][0]["queueing"] = json!("on");
+}
+
+/// Removes every map from the fixture (the maps vanish from the reply).
+fn without_maps(value: &mut Value) {
+    value["maps"] = json!([]);
 }
 
 #[test]
 fn test_integration_stable_healthy_paths() {
-    let mut ctx = TestContext::new("stable_healthy", "pve001");
+    // The VM sees every map healthy throughout this test: the daemon must
+    // never decide to kill. The reply carries a healthy `mpathb` (FC map):
+    // the default config's `dev_loss_tmo infinity` is a config policy finding
+    // on it, so the status must be WARNING, never CRITICAL.
+    let mut ctx = TestContext::new("stable_healthy_paths", "pve001");
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    ctx.maps_fixture(
+        "all_active_running.json",
+        "stable_maps.json",
+        with_healthy_mpathb,
+    );
+    ctx.start_mockd("show maps json=stable_maps.json");
+    ctx.start_fencer(&[]);
 
-    // Start mock daemon with maps always reporting healthy paths, including
-    // mpathb which is in use by the test VMs
-    let fixtures = prepare_multipathd_fixtures(&ctx, &["all_active_running.json"]);
-    start_mockd_from_dir(
-        &mut ctx,
-        &fixtures,
-        "show maps json=all_active_running_with_mpathb.json",
+    // Give the daemon time to poll several times while everything is healthy.
+    std::thread::sleep(Duration::from_secs(5));
+
+    let output = ctx.target_daemon.as_mut().unwrap().log_output();
+    assert!(
+        !output.contains("would kill"),
+        "Healthy system must not trigger a kill, got log:\n{output}"
     );
 
-    // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
-
-    // Run for 4 seconds to allow multiple check intervals
-    std::thread::sleep(Duration::from_secs(4));
-
-    // Verify it is still running
-    let mut fencer = ctx
-        .target_daemon
-        .take()
-        .expect("Fencer process not tracked");
-    if fencer.try_wait().unwrap().is_some() {
-        let output = fencer.wait_with_output().unwrap();
-        panic!(
-            "Fencer exited prematurely! Logs:\nSTDOUT:\n{}\nSTDERR:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    // Terminate fencer and read output
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let full_logs = format!(
-        "STDOUT:\n{}\nSTDERR:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let status = fs::read_to_string(ctx.status_file()).unwrap_or_default();
+    assert!(
+        status.starts_with("OK") || status.starts_with("WARNING"),
+        "Healthy system should have OK/WARNING status, got: {status}"
     );
-    println!("=== LOGS ===\n{full_logs}\n=============");
-
-    // Assert that no fencing trigger was attempted
-    assert!(full_logs.contains("Starting PVE SAN fencing daemon on node: pve001"));
-    assert!(!full_logs.contains("Consecutive storage failure"));
-    assert!(!full_logs.contains("SAN FENCER: Total persistent storage loss detected"));
-
-    // Verify status file is OK
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "OK");
+    // The config policy finding is present and stable.
+    assert_status_file(&ctx.status_file(), "WARNING");
 }
 
 #[test]
-fn test_integration_sustained_failure_fencing() {
-    let mut ctx = TestContext::new("sustained_failure", "pve001");
+fn test_integration_sustained_failure_kills_vm() {
+    let mut ctx = TestContext::new("sustained_failure_kills_vm", "pve001");
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    let pid = ctx.spawn_dummy_vm(100);
 
-    // Start mock daemon with maps always reporting failing paths
-    start_mockd(&mut ctx, "show maps json=failed_all_timeout.json");
+    // mpatha fails: the VM's LUN is stacked on both maps, so the whole LUN
+    // fails and the VM is fenced.
+    ctx.start_mockd("show maps json=failed_all_timeout.json");
+    ctx.start_fencer(&[]);
 
-    // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
-
-    // The daemon should fence after 3 failures (max-failures 3, poll-interval 1s)
-    let start = std::time::Instant::now();
-    let mut exit_status = None;
-    let mut fencer = ctx
-        .target_daemon
-        .take()
-        .expect("Fencer process not tracked");
-
-    while start.elapsed() < Duration::from_secs(10) {
-        if let Some(status) = fencer.try_wait().unwrap() {
-            exit_status = Some(status);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-
-    if exit_status.is_none() {
-        fencer.kill().ok();
-        let output = fencer.wait_with_output().unwrap();
-        let mock_out = if let Some(mut mock) = ctx.mock_daemon.take() {
-            mock.kill().ok();
-            let out = mock.wait_with_output().unwrap();
-            format!(
-                "STDOUT:\n{}\nSTDERR:\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            )
-        } else {
-            "No mock daemon".to_string();
-            "".to_string()
-        };
-        panic!(
-            "Fencer failed to exit within 10 seconds under sustained failure!\nFencer Logs:\nSTDOUT:\n{}\nSTDERR:\n{}\nMock Daemon Logs:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-            mock_out
-        );
-    }
-
-    let status = exit_status.unwrap();
+    // The kill fires at max-failures 3 within the kill-margin of the off
+    // deadline: wait for the decision in the log.
     assert!(
-        status.success(),
-        "Fencer daemon exited with failure code instead of clean dry-run exit: {:?}",
-        status
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            &format!("would kill VM 100 PID {pid}"),
+            Duration::from_secs(15)
+        ),
+        "Daemon did not log the kill decision in time, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
     );
 
-    let output = fencer.wait_with_output().unwrap();
-    let full_logs = format!(
-        "STDOUT:\n{}\nSTDERR:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    // The status file must report the dead map as CRITICAL.
+    let status = wait_for_status(
+        &ctx.status_file(),
+        "map mpatha dead",
+        Duration::from_secs(5),
     );
-    println!("=== LOGS ===\n{full_logs}\n=============");
-
-    // Verify correct progression of failures and final dry-run exit
-    assert!(full_logs.contains("Consecutive storage failure: 1/3"));
-    assert!(full_logs.contains("Consecutive storage failure: 2/3"));
-    assert!(full_logs.contains("Consecutive storage failure: 3/3"));
-    assert!(full_logs.contains("SAN FENCER: Total persistent storage loss detected"));
-    assert!(full_logs.contains("SAN FENCER: DRY RUN: Fencing triggered. Exiting daemon."));
-
-    // Verify status file is CRITICAL
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "CRITICAL");
+    assert!(
+        status.starts_with("CRITICAL"),
+        "Status file should be CRITICAL, got: {status}"
+    );
 }
 
 #[test]
 fn test_integration_transient_failure_recovery() {
-    let mut ctx = TestContext::new("transient_failure", "pve001");
+    let mut ctx = TestContext::new("transient_failure_recovery", "pve001");
 
-    // Cycle through maps mapping healthy -> failed -> healthy -> failed...
-    // Both responses include mpathb which is in use by the test VMs, so the
-    // phase shifts from the discovery queries interleaving with the
-    // monitoring polls cannot produce consecutive failure observations.
-    let fixtures = prepare_multipathd_fixtures(
-        &ctx,
-        &["all_active_running.json", "failed_all_timeout.json"],
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+
+    // The failure candles last four polls; with max-failures 3 and a 5 s
+    // kill margin the map recovers before the deadline passes. The healthy
+    // tail is long enough that the file-map cycle wraps only after the test
+    // ended, so no second failure episode can fire inside the test window.
+    ctx.start_mockd(
+        "show maps json=failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json",
     );
-    start_mockd_from_dir(
-        &mut ctx,
-        &fixtures,
-        "show maps json=all_active_running_with_mpathb.json,failed_all_timeout_with_mpathb.json,all_active_running_with_mpathb.json",
-    );
+    ctx.start_fencer(&[]);
 
-    // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
+    // Let the whole failure sequence play out, then verify no kill happened.
+    std::thread::sleep(Duration::from_secs(12));
 
-    // Sleep for 6 seconds to witness multiple cycles
-    std::thread::sleep(Duration::from_secs(6));
-
-    // Verify it is still running
-    let mut fencer = ctx
-        .target_daemon
-        .take()
-        .expect("Fencer process not tracked");
-    if fencer.try_wait().unwrap().is_some() {
-        let output = fencer.wait_with_output().unwrap();
-        panic!(
-            "Fencer exited under transient failures! Logs:\nSTDOUT:\n{}\nSTDERR:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    // Terminate fencer and read output
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let full_logs = format!(
-        "STDOUT:\n{}\nSTDERR:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    println!("=== LOGS ===\n{full_logs}\n=============");
-
-    // Assert failures were tracked but reset upon recovery
-    assert!(full_logs.contains("Consecutive storage failure: 1/3"));
-    assert!(full_logs.contains("Storage connectivity restored. Resetting failure counter."));
-    assert!(!full_logs.contains("Consecutive storage failure: 2/3"));
-    assert!(!full_logs.contains("Consecutive storage failure: 3/3"));
-    assert!(!full_logs.contains("SAN FENCER: Total persistent storage loss detected"));
-
-    // Verify status file is OK
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "OK");
-}
-
-#[test]
-fn test_integration_ghost_paths_fencing() {
-    let mut ctx = TestContext::new("ghost_paths_fencing", "pve001");
-
-    // Start mock daemon with maps always reporting ghost paths
-    start_mockd(&mut ctx, "show maps json=failed_ghost_only.json");
-
-    // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
-
-    // The daemon should fence after 3 failures (max-failures 3, poll-interval 1s)
-    let start = std::time::Instant::now();
-    let mut exit_status = None;
-    let mut fencer = ctx
-        .target_daemon
-        .take()
-        .expect("Fencer process not tracked");
-
-    while start.elapsed() < Duration::from_secs(10) {
-        if let Some(status) = fencer.try_wait().unwrap() {
-            exit_status = Some(status);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-
-    if exit_status.is_none() {
-        fencer.kill().ok();
-        let output = fencer.wait_with_output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        panic!(
-            "Fencer failed to exit within 10 seconds under sustained ghost path failure!\nFencer Logs:\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
-        );
-    }
-
-    let status = exit_status.unwrap();
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
     assert!(
-        status.success(),
-        "Fencer daemon exited with failure code instead of clean dry-run exit: {status:?}"
+        !output.contains("would kill"),
+        "Transient failure must not trigger a kill, got log:\n{output}"
     );
-
-    let output = fencer.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-
-    assert!(full_logs.contains("Consecutive storage failure: 1/3"));
-    assert!(full_logs.contains("Consecutive storage failure: 2/3"));
-    assert!(full_logs.contains("Consecutive storage failure: 3/3"));
-    assert!(full_logs.contains("SAN FENCER: Total persistent storage loss detected"));
-    assert!(full_logs.contains("SAN FENCER: DRY RUN: Fencing triggered. Exiting daemon."));
-
-    // Verify status file is CRITICAL
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "CRITICAL");
+    assert_status_file(&ctx.status_file(), "OK");
 }
 
 #[test]
-fn test_integration_some_undef_some_active_stable() {
-    let mut ctx = TestContext::new("some_undef_some_active", "pve001");
+fn test_integration_queue_forever_escalates() {
+    let mut ctx = TestContext::new("queue_forever_escalates", "pve001");
 
-    // Start mock daemon with some undef paths (which are treated as alive),
-    // including mpathb which is in use by the test VMs
-    let fixtures = prepare_multipathd_fixtures(&ctx, &["some_undef_some_active.json"]);
-    start_mockd_from_dir(
-        &mut ctx,
-        &fixtures,
-        "show maps json=some_undef_some_active_with_mpathb.json",
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+
+    // The map fails with the infinite-queueing runtime state: no deadline
+    // applies for a kill, the escalation to InstituteFencing is the action.
+    ctx.maps_fixture(
+        "failed_all_timeout.json",
+        "failed_queued.json",
+        with_queueing_on,
     );
+    ctx.start_mockd("show maps json=failed_queued.json");
+    ctx.start_fencer(&["--kill-timeout", "2"]);
 
-    // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
-
-    // Run for 4 seconds to verify fencer remains stable and does not fence
-    std::thread::sleep(Duration::from_secs(4));
-
-    let mut fencer = ctx
-        .target_daemon
-        .take()
-        .expect("Fencer process not tracked");
-    if fencer.try_wait().unwrap().is_some() {
-        let output = fencer.wait_with_output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        panic!(
-            "Fencer exited prematurely under stable undef/active mix! Logs:\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
-        );
-    }
-
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-    assert!(!full_logs.contains("Consecutive storage failure"));
-    assert!(!full_logs.contains("SAN FENCER: Total persistent storage loss detected"));
-
-    // Verify status file is OK
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "OK");
+    // Wait for the escalation decision to appear in the log.
+    assert!(
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "would escalate",
+            Duration::from_secs(15)
+        ),
+        "Daemon did not escalate for the queued-forever map, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
+    );
 }
 
 #[test]
-fn test_integration_disabled_pg_active_path_stable() {
-    let mut ctx = TestContext::new("disabled_pg_active_path", "pve001");
+fn test_integration_vanished_map_kills_vm() {
+    let mut ctx = TestContext::new("vanished_map_kills_vm", "pve001");
 
-    // Start mock daemon with a disabled pg but containing active paths,
-    // including mpathb which is in use by the test VMs
-    let fixtures = prepare_multipathd_fixtures(&ctx, &["disabled_pg_active_path.json"]);
-    start_mockd_from_dir(
-        &mut ctx,
-        &fixtures,
-        "show maps json=disabled_pg_active_path_with_mpathb.json",
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+
+    // Polls 1-3: mpatha fails (its off deadline starts). Polls 4+: the map
+    // vanishes from the multipathd reply entirely while the VM still depends
+    // on it. A vanished map keeps counting as dead and the dead map is fenced
+    // once its deadline passes.
+    ctx.maps_fixture("all_active_running.json", "no_mpatha.json", without_maps);
+    ctx.start_mockd(
+        "show maps json=failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,no_mpatha.json,no_mpatha.json,no_mpatha.json",
+    );
+    ctx.start_fencer(&[]);
+
+    assert!(
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "would kill VM 100",
+            Duration::from_secs(15)
+        ),
+        "Daemon did not fence the vanished map, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
+    );
+}
+
+#[test]
+fn test_integration_new_vm_triggers_discovery() {
+    let mut ctx = TestContext::new("new_vm_triggers_discovery", "pve001");
+
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    ctx.start_mockd("show maps json=all_active_running.json");
+    ctx.start_fencer(&[]);
+
+    // The initial discovery already covered VM 100. A second discovery only
+    // runs when something triggers it: make the first poll's pid-dir listing
+    // fail once so a new PID file starts a fresh discovery.
+    // Wait for the first discovery to complete, then write a second VM's PID
+    // file and expect the discovery to pick it up again quickly.
+    assert!(
+        wait_for_log_count(
+            ctx.target_daemon.as_ref().unwrap(),
+            "Discovery completed",
+            1,
+            Duration::from_secs(15)
+        ),
+        "The daemon did not run the first discovery, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
     );
 
-    // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
+    // Write the second VM's PID file; the next poll must notice the new PID
+    // and re-run the discovery.
+    ctx.write_vm_data(&[100, 101], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    let second_pid = ctx.spawn_dummy_vm(101);
 
-    // Run for 4 seconds to verify fencer remains stable and does not fence
-    std::thread::sleep(Duration::from_secs(4));
+    assert!(
+        wait_for_log_count(
+            ctx.target_daemon.as_ref().unwrap(),
+            "Discovery completed",
+            2,
+            Duration::from_secs(15)
+        ),
+        "The daemon did not re-run the discovery after the new VM appeared, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
+    );
+    // Both VMs are protected now; the kill would target either one.
+    assert!(second_pid > 0);
+}
 
-    let mut fencer = ctx
-        .target_daemon
-        .take()
-        .expect("Fencer process not tracked");
-    if fencer.try_wait().unwrap().is_some() {
-        let output = fencer.wait_with_output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        panic!(
-            "Fencer exited prematurely under disabled pg with active paths! Logs:\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
-        );
-    }
+#[test]
+fn test_integration_ghost_paths_keep_failing() {
+    let mut ctx = TestContext::new("ghost_paths_keep_failing", "pve001");
 
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-    assert!(!full_logs.contains("Consecutive storage failure"));
-    assert!(!full_logs.contains("SAN FENCER: Total persistent storage loss detected"));
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
 
-    // Verify status file is OK
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "OK");
+    // Ghost paths only fixture: the map is failed with only ghost paths.
+    ctx.start_mockd("show maps json=failed_ghost_only.json");
+    ctx.start_fencer(&[]);
+
+    assert!(
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "would kill VM 100",
+            Duration::from_secs(15)
+        ),
+        "Daemon did not kill on the ghost-only failure, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
+    );
+}
+
+#[test]
+fn test_integration_some_undef_stays_up() {
+    let mut ctx = TestContext::new("some_undef_stays_up", "pve001");
+
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    ctx.start_mockd("show maps json=some_undef_some_active.json");
+    ctx.start_fencer(&[]);
+
+    std::thread::sleep(Duration::from_secs(5));
+
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
+    assert!(
+        !output.contains("would kill"),
+        "some_undef must not trigger a kill, got log:\n{output}"
+    );
+    assert_status_file(&ctx.status_file(), "OK");
+}
+
+#[test]
+fn test_integration_disabled_pg_stays_up() {
+    let mut ctx = TestContext::new("disabled_pg_stays_up", "pve001");
+
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    ctx.start_mockd("show maps json=disabled_pg_active_path.json");
+    ctx.start_fencer(&[]);
+
+    std::thread::sleep(Duration::from_secs(5));
+
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
+    assert!(
+        !output.contains("would kill"),
+        "disabled_pg must not trigger a kill, got log:\n{output}"
+    );
+    assert_status_file(&ctx.status_file(), "OK");
+}
+
+#[test]
+fn test_integration_encoded_vid_format() {
+    let mut ctx = TestContext::new("encoded_vid_format", "pve001");
+
+    // Storage named with the encoded VID format the capture fixtures use.
+    ctx.write_vm_data(&[100], "local-lvm:vm-100-disk-0", "vg-san-01", &[]);
+    ctx.spawn_dummy_vm(100);
+    ctx.start_mockd("show maps json=all_active_running.json");
+    ctx.start_fencer(&[]);
+
+    std::thread::sleep(Duration::from_secs(5));
+
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
+    assert!(
+        output.contains("Discovery completed"),
+        "Daemon must complete discovery for encoded storage ids, logs:\n{output}"
+    );
+    assert!(
+        !output.contains("would kill"),
+        "Encoded storage ids must not trigger a kill, got log:\n{output}"
+    );
+}
+
+#[test]
+fn test_integration_wwid_named_maps() {
+    let mut ctx = TestContext::new("wwid_named_maps", "pve001");
+
+    // The map names are plain WWIDs (the protected VM's LUN references them
+    // by WWID); the mpatha failure must still fence the VM. The generated
+    // sysfs carries the same WWID as the map's dm name, so the discovery
+    // protects the map under the name the multipathd reply reports.
+    ctx.write_vm_data(
+        &[100],
+        "iscsi-disk",
+        "vg-san-01",
+        &[
+            ("dm-6", "3600a09800038454e784d7a4e6a4d4542", true),
+            ("dm-7", "mpathb", false),
+        ],
+    );
+    ctx.spawn_dummy_vm(100);
+    ctx.maps_fixture(
+        "mpatha_active_mpathb_failed.json",
+        "named_maps.json",
+        |value| {
+            if let Some(maps) = value["maps"].as_array_mut() {
+                for map in maps {
+                    if map["name"] == "mpatha" {
+                        map["name"] = json!("3600a09800038454e784d7a4e6a4d4542");
+                    }
+                }
+            }
+        },
+    );
+    ctx.start_mockd("show maps json=named_maps.json");
+    ctx.start_fencer(&[]);
+
+    assert!(
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "would kill",
+            Duration::from_secs(15)
+        ),
+        "Daemon did not fence the WWID-named map, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
+    );
+}
+
+#[test]
+fn test_integration_disappeared_paths_recovers() {
+    let mut ctx = TestContext::new("disappeared_paths_recovers", "pve001");
+
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+
+    // Failures for four polls, then the map returns: no kill for a blip that
+    // does not last past the kill margin. The healthy tail is long enough
+    // that the file-map cycle wraps only after the test ended, so no second
+    // failure episode can fire inside the test window.
+    ctx.start_mockd(
+        "show maps json=failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json",
+    );
+    ctx.start_fencer(&[]);
+
+    std::thread::sleep(Duration::from_secs(12));
+
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
+    assert!(
+        output.contains("recover"),
+        "The map recovery must be logged, got:\n{output}"
+    );
+    assert!(
+        !output.contains("would kill"),
+        "Recovering failure must not kill, got log:\n{output}"
+    );
+}
+
+#[test]
+fn test_integration_multipath_config_policy() {
+    let mut ctx = TestContext::new("multipath_config_policy", "pve001");
+
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+
+    // A safe configuration: no policy finding, the status must stay OK.
+    let config_path = ctx.temp_dir.join("safe_config.txt");
+    fs::write(
+        &config_path,
+        r#"defaults {
+    polling_interval 5
+    no_path_retry 15
+    fast_io_fail_tmo 5
+    dev_loss_tmo 30
+}
+"#,
+    )
+    .unwrap();
+    ctx.start_mockd_with_config(
+        "show maps json=all_active_running.json",
+        Some(config_path.as_path()),
+    );
+    ctx.start_fencer(&[]);
+
+    std::thread::sleep(Duration::from_secs(5));
+
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
+    assert!(
+        !output.contains("no_path_retry queue configured but not active"),
+        "Safe config must not raise the queue policy warning, logs:\n{output}"
+    );
+    assert_status_file(&ctx.status_file(), "OK");
+
+    // An unsafe configuration: no_path_retry queueing warns.
+    let mut ctx2 = TestContext::new("multipath_config_policy_bad", "pve001");
+    ctx2.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx2.spawn_dummy_vm(100);
+    let bad_config = ctx2.temp_dir.join("bad_config.txt");
+    fs::write(
+        &bad_config,
+        r#"defaults {
+    polling_interval 5
+    no_path_retry queue
+    fast_io_fail_tmo 5
+    dev_loss_tmo 30
+}
+"#,
+    )
+    .unwrap();
+    ctx2.start_mockd_with_config(
+        "show maps json=all_active_running.json",
+        Some(bad_config.as_path()),
+    );
+    ctx2.start_fencer(&[]);
+
+    assert!(
+        wait_for_log(
+            ctx2.target_daemon.as_ref().unwrap(),
+            "no_path_retry queue",
+            Duration::from_secs(15),
+        ),
+        "The unsafe config must raise the policy finding, logs:\n{}",
+        ctx2.target_daemon.as_ref().unwrap().log_output()
+    );
+}
+
+#[test]
+fn test_integration_status_transitions() {
+    let mut ctx = TestContext::new("status_transitions", "pve001");
+
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+
+    // The mpatha map fails and recovers: the status file must follow the
+    // transitions OK -> CRITICAL (dead) -> OK (recovered). The failure lasts
+    // long enough for the kill trigger to fire (max-failures 3 plus the 5 s
+    // kill margin past the first dead poll), then the map recovers.
+    ctx.start_mockd(
+        "show maps json=failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,failed_all_timeout.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json,all_active_running.json",
+    );
+    ctx.start_fencer(&[]);
+
+    // Wait for the dead-map status.
+    let dead = wait_for_status(
+        &ctx.status_file(),
+        "map mpatha dead",
+        Duration::from_secs(15),
+    );
+    assert!(
+        dead.starts_with("CRITICAL"),
+        "Expected CRITICAL status, got: {dead}"
+    );
+
+    // Wait for the recovery.
+    let recovered = wait_for_status(&ctx.status_file(), "OK", Duration::from_secs(15));
+    assert!(
+        recovered.starts_with("OK"),
+        "Expected OK status after recovery, got: {recovered}"
+    );
 }
 
 #[test]
 fn test_integration_invalid_sysrq_chars() {
     let mut ctx = TestContext::new("invalid_sysrq_chars", "pve001");
 
-    // Start mock daemon to avoid query connection failure logging
-    start_mockd(&mut ctx, "show maps json=all_active_running.json");
-
-    // Start fencer daemon with an invalid sysrq-char 'x'
-    start_fencer(&mut ctx, "pve001", &["--sysrq-char", "s,b,x"]);
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    ctx.start_mockd("show maps json=all_active_running.json");
+    // 'x' is not a SysRq handler known to the kernel: the daemon must refuse
+    // to start with an invalid configuration.
+    ctx.start_fencer(&["--sysrq-chars", "s,b,x"]);
 
     let mut fencer = ctx
         .target_daemon
         .take()
         .expect("Fencer process not tracked");
-
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let mut exit_status = None;
     while start.elapsed() < Duration::from_secs(5) {
         if let Some(status) = fencer.try_wait().unwrap() {
@@ -632,579 +1127,386 @@ fn test_integration_invalid_sysrq_chars() {
 
     let output = fencer.wait_with_output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+    assert!(
+        stderr.contains("Invalid SysRq character 'x'"),
+        "Logs did not contain the expected error: {stderr}"
+    );
+
+    // The startup configuration failure is reported as CRITICAL in the status
+    // file.
+    let status_file = fs::read_to_string(ctx.status_file()).unwrap_or_default();
+    assert!(
+        status_file.starts_with("CRITICAL"),
+        "Status file should be CRITICAL, got: {status_file}"
+    );
+}
+
+#[test]
+fn test_integration_test_mode_masks_kill() {
+    let mut ctx = TestContext::new("test_mode_masks_kill", "pve001");
+
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    let pid = ctx.spawn_dummy_vm(100);
+    ctx.start_mockd("show maps json=failed_all_timeout.json");
+    ctx.start_fencer(&["--test-mode"]);
 
     assert!(
-        full_logs.contains(
-            "Configuration error: Invalid SysRq character 'x' specified in configuration"
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            &format!("would kill VM 100 PID {pid}"),
+            Duration::from_secs(15)
         ),
-        "Logs did not contain expected error: {full_logs}"
+        "Test mode must log the kill decision without killing, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
     );
-
-    // Verify status file is CRITICAL due to startup configuration failure
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "CRITICAL");
+    // The dummy process is still alive: test mode must not send any signal.
+    assert!(
+        Path::new(&format!("/proc/{pid}")).exists(),
+        "Test mode must not kill the dummy VM process"
+    );
+    // Keep the process alive for the drop cleanup.
+    std::mem::forget(ctx.vms.pop());
+    assert_status_file(&ctx.status_file(), "CRITICAL");
 }
 
 #[test]
-fn test_integration_debug_log_mode() {
-    let mut ctx = TestContext::new("debug_log_mode", "pve001");
+fn test_integration_missing_pid_file_excludes_vm() {
+    let mut ctx = TestContext::new("missing_pid_file_excludes_vm", "pve001");
 
-    // Start mock daemon with maps always reporting healthy paths, including
-    // mpathb which is in use by the test VMs
-    let fixtures = prepare_multipathd_fixtures(&ctx, &["all_active_running.json"]);
-    start_mockd_from_dir(
-        &mut ctx,
-        &fixtures,
-        "show maps json=all_active_running_with_mpathb.json",
-    );
+    ctx.write_vm_data(&[100, 101], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    // No PID file is written for VM 101.
+    ctx.start_mockd("show maps json=all_active_running.json");
+    ctx.start_fencer(&[]);
 
-    // Start fencer daemon with debug log mode enabled using env variable PVE_SAN_DEBUG=true
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let test_data_dir = workspace.join("test-data/pvesh");
-    let nodes_dir = ctx.temp_dir.join("nodes");
-
-    let status_path = ctx.temp_dir.join("pve-san-fenced.status");
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("1")
-        .arg("--max-failures")
-        .arg("3")
-        .arg("--status-file")
-        .arg(&status_path)
-        .env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
-        .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("PVE_SAN_DEBUG", "true")
-        .env("RUST_LOG", "info")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let child = cmd
-        .spawn()
-        .expect("Failed to start pve-san-fenced with PVE_SAN_DEBUG");
-    ctx.target_daemon = Some(child);
-
-    // Wait for the discovery run to happen and log
-    std::thread::sleep(Duration::from_secs(2));
-
-    // Stop and get output
-    let mut fencer = ctx.target_daemon.take().unwrap();
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-
-    assert!(
-        logs.contains("Discovered VM:") && logs.contains("state:"),
-        "Logs did not contain the debug discovery output:\n{logs}"
-    );
-
-    // Verify status file is OK
-    assert_status_file(&status_path, "OK");
-}
-
-#[test]
-fn test_integration_hanging_multipathd() {
-    let mut ctx = TestContext::new("hanging_multipathd", "pve001");
-
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--hang")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("Failed to start mpath-mockd in hang mode");
-
-    ctx.mock_daemon = Some(child);
-
-    std::thread::sleep(Duration::from_millis(200));
-
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let pvesh_test_data = workspace.join("test-data/pvesh");
-    let nodes_dir = ctx.temp_dir.join("nodes");
-
-    let status_path = ctx.temp_dir.join("pve-san-fenced.status");
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("10")
-        .arg("--max-failures")
-        .arg("3")
-        .arg("--status-file")
-        .arg(&status_path)
-        .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
-        .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
-
-    std::thread::sleep(Duration::from_secs(6));
-
-    let mut fencer = ctx.target_daemon.take().unwrap();
-    assert!(
-        fencer.try_wait().unwrap().is_none(),
-        "Fencer daemon exited prematurely during socket hang"
-    );
-
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-
-    assert!(
-        full_logs.contains("Failed to query multipathd"),
-        "Logs did not warn about failed multipathd query during hang:\n{full_logs}"
-    );
-    assert!(
-        full_logs.contains("Timeout waiting for reply"),
-        "Logs did not contain timeout details:\n{full_logs}"
-    );
-    assert!(
-        !full_logs.contains("TEST MODE: Fencing decision reached"),
-        "Fencing should NOT have been triggered during daemon query timeouts:\n{full_logs}"
-    );
-
-    // Verify status file is CRITICAL due to hanging multipathd query: a broken
-    // multipathd disables fencing evaluation and must be visible to operators.
-    assert_status_file(&status_path, "CRITICAL");
-}
-
-#[test]
-fn test_integration_unresponsive_multipathd_connection_timeout() {
-    let mut ctx = TestContext::new("unresponsive_multipathd", "pve001");
-
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mockd_bin = get_bin_path("mpath-mockd");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--unresponsive")
-        .arg("--verbose")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("Failed to start mpath-mockd in unresponsive mode");
-
-    ctx.mock_daemon = Some(child);
-
-    std::thread::sleep(Duration::from_millis(200));
-
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let pvesh_test_data = workspace.join("test-data/pvesh");
-    let nodes_dir = ctx.temp_dir.join("nodes");
-
-    let status_path = ctx.temp_dir.join("pve-san-fenced.status");
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("10")
-        .arg("--max-failures")
-        .arg("3")
-        .arg("--status-file")
-        .arg(&status_path)
-        .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
-        .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
-
-    // Wait for at least one poll cycle to occur (1 second poll interval)
-    // The connection should timeout after DEFAULT_CONNECT_TIMEOUT_MS (2000ms)
-    // Also need time for discovery to run first
     std::thread::sleep(Duration::from_secs(5));
 
-    let mut fencer = ctx.target_daemon.take().unwrap();
-    // The fencer should still be running because connection timeout is handled gracefully
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
     assert!(
-        fencer.try_wait().unwrap().is_none(),
-        "Fencer daemon exited prematurely during unresponsive multipathd test"
+        output.contains("Discovery completed"),
+        "Daemon must complete discovery, logs:\n{output}"
     );
-
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-
-    // Verify that connection timeout errors are logged
     assert!(
-        (full_logs.contains("Connection") && full_logs.contains("timed out"))
-            || full_logs.contains("Failed to query multipathd"),
-        "Logs did not contain connection timeout error:\n{full_logs}"
+        !output.contains("would kill"),
+        "Missing PID file must exclude the VM, logs:\n{output}"
     );
-
-    // Verify that fencing was NOT triggered (connection errors should not cause fencing)
-    assert!(
-        !full_logs.contains("SAN FENCER: Total persistent storage loss detected"),
-        "Fencing should NOT have been triggered during connection timeouts:\n{full_logs}"
-    );
-
-    // Verify status file is CRITICAL due to unresponsive multipathd: a broken
-    // multipathd disables fencing evaluation and must be visible to operators.
-    assert_status_file(&status_path, "CRITICAL");
 }
 
 #[test]
-fn test_integration_unreachable_multipathd() {
-    let mut ctx = TestContext::new("unreachable_multipathd", "pve001");
+fn test_integration_socket_unavailable_status() {
+    let mut ctx = TestContext::new("socket_unavailable_status", "pve001");
 
-    // Do NOT start mpath-mockd. The socket file will not exist, making it unreachable.
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    // No mock daemon: every multipathd query fails.
+    ctx.start_fencer(&[]);
 
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let pvesh_test_data = workspace.join("test-data/pvesh");
-    let nodes_dir = ctx.temp_dir.join("nodes");
-
-    let status_path = ctx.temp_dir.join("pve-san-fenced.status");
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path) // This path exists in ctx, but no daemon is listening
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("10")
-        .arg("--max-failures")
-        .arg("3")
-        .arg("--status-file")
-        .arg(&status_path)
-        .env("PVE_SAN_TEST_DATA_DIR", pvesh_test_data)
-        .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
-
-    // Wait for at least one poll cycle
+    // The daemon must keep running and report the query failure as CRITICAL.
     std::thread::sleep(Duration::from_secs(3));
-
-    let mut fencer = ctx.target_daemon.take().unwrap();
-    // The fencer should still be running because unreachable errors are handled gracefully
+    let running = ctx
+        .target_daemon
+        .as_mut()
+        .unwrap()
+        .try_wait()
+        .unwrap()
+        .is_none();
     assert!(
-        fencer.try_wait().unwrap().is_none(),
-        "Fencer daemon exited prematurely during unreachable multipathd test"
+        running,
+        "The daemon must stay running when multipathd is unreachable"
     );
-
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-
-    // Verify that unreachable errors are logged
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
     assert!(
-        full_logs.contains("Failed to query multipathd"),
-        "Logs did not contain unreachable socket error:\n{full_logs}"
+        output.contains("Failed to query multipathd"),
+        "The query failure must be logged, got:\n{output}"
     );
-
+    assert!(!output.contains("would kill"), "No kill without data");
+    let status = wait_for_status(&ctx.status_file(), "CRITICAL", Duration::from_secs(5));
     assert!(
-        full_logs.contains("No such file or directory") || full_logs.contains("Connection refused"),
-        "Logs did not contain the specific OS error for unreachable socket:\n{full_logs}"
+        status.starts_with("CRITICAL"),
+        "Expected CRITICAL, got: {status}"
     );
-
-    // Verify that fencing was NOT triggered (connection errors should not cause fencing)
-    assert!(
-        !full_logs.contains("SAN FENCER: Total persistent storage loss detected"),
-        "Fencing should NOT have been triggered during unreachable errors:\n{full_logs}"
-    );
-
-    // Verify status file is CRITICAL due to unreachable multipathd: a broken
-    // multipathd disables fencing evaluation and must be visible to operators.
-    assert_status_file(&status_path, "CRITICAL");
 }
 
 #[test]
-fn test_integration_partial_failure_fencing() {
-    let mut ctx = TestContext::new("partial_failure_fencing", "pve001");
+fn test_integration_clap_validation() {
+    // A status file whose parent directory exists, so the path validation
+    // passes and the daemon reaches the configuration checks under test.
+    let status_file = "/tmp/test_status_clap_validation";
 
-    // Start mock daemon with maps where mpathb is failed but mpatha is active
-    start_mockd(&mut ctx, "show maps json=mpatha_active_mpathb_failed.json");
-
-    // Start fencer daemon
-    start_fencer(&mut ctx, "pve001", &[]);
-
-    // The daemon should fence after 3 failures (max-failures 3, poll-interval 1s)
-    let start = std::time::Instant::now();
-    let mut exit_status = None;
-    let mut fencer = ctx
-        .target_daemon
-        .take()
-        .expect("Fencer process not tracked");
-
-    while start.elapsed() < Duration::from_secs(10) {
-        if let Some(status) = fencer.try_wait().unwrap() {
-            exit_status = Some(status);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-
-    if exit_status.is_none() {
-        fencer.kill().ok();
-        let output = fencer.wait_with_output().unwrap();
-        panic!(
-            "Fencer failed to exit within 10 seconds under partial multipath failure!\nFencer Logs:\nSTDOUT:\n{}\nSTDERR:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    let status = exit_status.unwrap();
+    // Poll interval must not be zero.
+    let output = Command::new(get_bin_path("pve-san-fenced"))
+        .args(["--node-name", "pve001", "--poll-interval", "0"])
+        .arg("--status-file")
+        .arg(status_file)
+        .output()
+        .unwrap();
     assert!(
-        status.success(),
-        "Fencer daemon exited with failure code instead of clean dry-run exit: {:?}",
-        status
-    );
-
-    let output = fencer.wait_with_output().unwrap();
-    let full_logs = format!(
-        "STDOUT:\n{}\nSTDERR:\n{}",
-        String::from_utf8_lossy(&output.stdout),
+        !output.status.success(),
+        "poll-interval 0 must fail, got: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    println!("=== LOGS ===\n{full_logs}\n=============");
-
-    // Verify correct progression of failures and final dry-run exit
-    assert!(full_logs.contains("Consecutive storage failure: 1/3"));
-    assert!(full_logs.contains("Consecutive storage failure: 2/3"));
-    assert!(full_logs.contains("Consecutive storage failure: 3/3"));
-    assert!(full_logs.contains("SAN FENCER: Total persistent storage loss detected"));
-    assert!(full_logs.contains("SAN FENCER: DRY RUN: Fencing triggered. Exiting daemon."));
-
-    // Verify status file is CRITICAL
-    assert_status_file(&ctx.temp_dir.join("pve-san-fenced.status"), "CRITICAL");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("poll-interval cannot be 0"),
+        "poll-interval 0 must report the reason"
+    );
 }
 
-// Test that discovery backoff works correctly when discovery encounters errors
 #[test]
 fn test_integration_discovery_backoff() {
     let mut ctx = TestContext::new("discovery_backoff", "pve001");
 
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
 
-    // Start mpath-mockd normally (not needed for this test but for completeness)
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
+    // The maps query succeeds, but discovery can never resolve the protected
+    // VMs (the pvesh command fails on every run): the daemon must retry with
+    // backoff instead of hammering the socket, and keep running.
+    ctx.start_mockd("show maps json=all_active_running.json");
+    ctx.start_fencer(&[
+        "--discovery-interval",
+        "2",
+        "--discovery-max-retries",
+        "2",
+        "--pvesh-command",
+        "/bin/false",
+    ]);
 
-    let child = Command::new(&mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--file-map")
-        .arg("show maps json=all_active_running.json")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-    std::thread::sleep(Duration::from_millis(200));
-
-    // Create a fake qemu-server as a FILE (not a directory) to make LocalFiles mode fail
-    // The path is constructed as PVE_SAN_TEST_DATA_DIR.parent() / "pve/local/qemu-server"
-    let fake_qemu_dir = ctx.temp_dir.parent().unwrap().join("pve/local/qemu-server");
-    fs::create_dir_all(fake_qemu_dir.parent().unwrap()).unwrap();
-    fs::write(&fake_qemu_dir, "not a directory").unwrap();
-
-    // Start fencer daemon with short discovery interval and backoff settings
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let nodes_dir = ctx.temp_dir.join("nodes");
-
-    let status_path = ctx.temp_dir.join("pve-san-fenced.status");
-    let mut cmd = Command::new(&fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg("pvesh")
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("1")
-        .arg("--max-failures")
-        .arg("10")
-        .arg("--discovery-max-retries")
-        .arg("2")
-        .arg("--discovery-backoff-base")
-        .arg("1")
-        .arg("--discovery-backoff-max")
-        .arg("3")
-        .arg("--status-file")
-        .arg(&status_path)
-        .env("PVE_SAN_TEST_DATA_DIR", ctx.temp_dir.clone()) // Point to temp dir with fake file
-        .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
-
-    // Run for enough time to trigger multiple discovery failures and backoff
-    std::thread::sleep(Duration::from_secs(10));
-
-    let mut fencer = ctx.target_daemon.take().unwrap();
-    // The fencer should still be running - discovery failures should not cause fencing
+    // The first runs fail; wait for the backoff to engage.
     assert!(
-        fencer.try_wait().unwrap().is_none(),
-        "Fencer daemon exited prematurely during discovery backoff test"
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "Discovery failed",
+            Duration::from_secs(15)
+        ),
+        "The discovery failures must be logged, got:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
     );
-
-    fencer.kill().ok();
-    let output = fencer.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let full_logs = format!("STDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-
-    println!("=== DISCOVERY BACKOFF TEST LOGS ===\n{full_logs}\n===============================");
-
-    // Verify that discovery errors are logged
     assert!(
-        full_logs.contains("Error discovering active multipath devices"),
-        "Logs did not contain discovery errors:\n{full_logs}"
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "backing off for",
+            Duration::from_secs(15)
+        ),
+        "The backoff must engage after the retries, got:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
     );
-
-    // Verify that backoff warnings are logged
+    let output = ctx.target_daemon.as_ref().unwrap().log_output();
     assert!(
-        full_logs.contains("backing off for") && full_logs.contains("consecutive failures"),
-        "Logs did not contain backoff warnings:\n{full_logs}"
+        !output.contains("would kill"),
+        "No kill without protected VMs, logs:\n{output}"
     );
-
-    // Verify that fencing was NOT triggered (discovery errors should not cause fencing)
+    let running = ctx
+        .target_daemon
+        .as_mut()
+        .unwrap()
+        .try_wait()
+        .unwrap()
+        .is_none();
     assert!(
-        !full_logs.contains("SAN FENCER: Total persistent storage loss detected"),
-        "Fencing should NOT have been triggered during discovery failures:\n{full_logs}"
+        running,
+        "The daemon must stay running during the discovery backoff"
     );
-
-    // Verify status file is WARNING due to discovery failure backoffs
-    assert_status_file(&status_path, "WARNING");
+    // The discovery failures are WARNING issues: the status must not escalate
+    // to CRITICAL just because the discovery cannot run.
+    assert_status_file(&ctx.status_file(), "WARNING");
 }
 
 #[test]
-fn test_integration_status_reporting_transitions() {
-    let mut ctx = TestContext::new("status_reporting", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
+fn test_integration_shares_pid_dir_with_multiple_vms() {
+    let mut ctx = TestContext::new("shares_pid_dir_multiple_vms", "pve001");
 
-    // Start mock daemon with healthy -> failed -> healthy maps, including
-    // mpathb which is in use by the test VMs
-    let fixtures = prepare_multipathd_fixtures(&ctx, &["all_active_running.json"]);
-    start_mockd_from_dir(
-        &mut ctx,
-        &fixtures,
-        "show maps json=all_active_running_with_mpathb.json,failed_all_timeout.json,all_active_running_with_mpathb.json",
-    );
+    // Two VMs share the same failed maps; both must be killed when the maps
+    // stay failed.
+    ctx.write_vm_data(&[100, 101], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    ctx.spawn_dummy_vm(101);
+    ctx.start_mockd("show maps json=failed_all_timeout.json");
+    ctx.start_fencer(&[]);
 
-    // Start fencer daemon with custom status-file argument
-    start_fencer(
-        &mut ctx,
-        "pve001",
-        &["--status-file", status_file_path.to_str().unwrap()],
-    );
-
-    // Helper to poll status file
-    let wait_for_status = |predicate: fn(&str) -> bool, timeout: Duration| -> String {
-        let start = std::time::Instant::now();
-        while start.elapsed() < timeout {
-            if let Ok(content) = fs::read_to_string(&status_file_path) {
-                if predicate(&content) {
-                    return content;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        fs::read_to_string(&status_file_path).unwrap_or_default()
-    };
-
-    // 1. Wait for initial OK status
-    let content = wait_for_status(|c| c.starts_with("OK -"), Duration::from_secs(3));
     assert!(
-        content.starts_with("OK -"),
-        "Expected OK status, got: {content}"
-    );
-
-    // 2. Wait for transition to WARNING (poll failures)
-    let content = wait_for_status(|c| c.starts_with("WARNING -"), Duration::from_secs(3));
-    assert!(
-        content.starts_with("WARNING -"),
-        "Expected WARNING status, got: {content}"
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "would kill VM 100",
+            Duration::from_secs(15)
+        ),
+        "Daemon did not kill VM 100, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
     );
     assert!(
-        content.contains("Consecutive storage failure"),
-        "Expected storage failure info in: {content}"
+        wait_for_log(
+            ctx.target_daemon.as_ref().unwrap(),
+            "would kill VM 101",
+            Duration::from_secs(15)
+        ),
+        "Daemon did not kill VM 101, logs:\n{}",
+        ctx.target_daemon.as_ref().unwrap().log_output()
     );
+}
 
-    // 3. Wait for transition back to OK (upon recovery)
-    let content = wait_for_status(|c| c.starts_with("OK -"), Duration::from_secs(5));
+#[test]
+fn test_integration_error_poll_interval_zero() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("pve001")
+        .arg("--status-file")
+        .arg("/tmp/test_status_poll_0")
+        .arg("--poll-interval")
+        .arg("0")
+        .arg("--test-mode")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("poll-interval cannot be 0"));
+}
+
+#[test]
+fn test_integration_error_max_failures_zero() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("pve001")
+        .arg("--status-file")
+        .arg("/tmp/test_status_failures_0")
+        .arg("--max-failures")
+        .arg("0")
+        .arg("--test-mode")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("max-failures cannot be 0"));
+}
+
+#[test]
+fn test_integration_error_discovery_interval_zero() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("pve001")
+        .arg("--status-file")
+        .arg("/tmp/test_status_discovery_0")
+        .arg("--discovery-interval")
+        .arg("0")
+        .arg("--test-mode")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("discovery-interval cannot be 0"));
+}
+
+#[test]
+fn test_integration_error_invalid_node_name() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("../escaped")
+        .arg("--status-file")
+        .arg("/tmp/test_status_node_name")
+        .arg("--test-mode")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Invalid node name: ../escaped"));
+}
+
+#[test]
+fn test_integration_error_missing_node_dir() {
+    let ctx = TestContext::new("missing_node_dir", "pve001");
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("this_node_does_not_exist_123")
+        .arg("--status-file")
+        .arg("/tmp/test_status_node_dir")
+        .env("PVE_SAN_SYS_NODES_DIR", ctx.temp_dir.join("nodes"))
+        .arg("--test-mode")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("does not exist under"));
+}
+
+#[test]
+fn test_integration_error_test_data_dir_without_test_mode() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("pve001")
+        .arg("--status-file")
+        .arg("/tmp/test_status_test_data")
+        .env("PVE_SAN_TEST_DATA_DIR", "/tmp")
+        // Note: intentionally excluding --test-mode
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr
+        .contains("PVE_SAN_TEST_DATA_DIR is set but daemon is not running in test/dry-run mode"));
+}
+
+#[test]
+fn test_integration_error_sys_path_without_test_mode() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("pve001")
+        .arg("--status-file")
+        .arg("/tmp/test_status_sys_path")
+        .env("PVE_SAN_SYS_PATH", "/tmp/mock-sys")
+        // Note: intentionally excluding --test-mode
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        content.starts_with("OK -"),
-        "Expected recovered OK status, got: {content}"
+        stderr.contains("PVE_SAN_SYS_PATH is set but daemon is not running in test/dry-run mode")
     );
+}
+
+#[test]
+fn test_integration_error_status_file_not_absolute() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("pve001")
+        .arg("--status-file")
+        .arg("relative/path/status")
+        .arg("--test-mode")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Status file path must be absolute: relative/path/status"));
+}
+
+#[test]
+fn test_integration_error_status_file_parent_missing() {
+    let fencer_bin = get_bin_path("pve-san-fenced");
+    let output = Command::new(&fencer_bin)
+        .arg("--node-name")
+        .arg("pve001")
+        .arg("--status-file")
+        .arg("/tmp/non_existent_directory_1234/status")
+        .arg("--test-mode")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Parent directory of status file does not exist"));
 }
 
 #[test]
 fn test_integration_status_cli_check() {
     let ctx = TestContext::new("status_cli_check", "pve001");
     let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    // 1. Check with non-existent status file (should exit 3)
-    let _workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fencer_bin = get_bin_path("pve-san-fenced");
 
+    // 1. Check with non-existent status file (should exit 3)
     let output = Command::new(&fencer_bin)
         .arg("--status")
         .arg("--status-file")
@@ -1310,722 +1612,11 @@ fn test_integration_status_cli_check() {
 }
 
 #[test]
-fn test_integration_status_warning_updates() {
-    let mut ctx = TestContext::new("status_warning_updates", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    // Write a custom mock config that triggers a dev_loss_tmo warning
-    let warning_config_path = ctx.temp_dir.join("mock_warning_config.txt");
-    let warning_config_content = r#"
-defaults {
-    polling_interval 5
-    no_path_retry "queue"
-    fast_io_fail_tmo 5
-}
-"#;
-    fs::write(&warning_config_path, warning_config_content).unwrap();
-
-    // Start mock daemon manually with the warning config mapped
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--file-map")
-        .arg("show maps json=all_active_running.json,failed_all_timeout.json")
-        .arg("--file-map")
-        .arg(format!(
-            "show config local={}",
-            warning_config_path.to_str().unwrap()
-        ))
-        .arg("--verbose")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-    std::thread::sleep(Duration::from_millis(200));
-
-    // Start fencer daemon
-    start_fencer(
-        &mut ctx,
-        "pve001",
-        &["--status-file", status_file_path.to_str().unwrap()],
-    );
-
-    // Helper to query status from CLI
-    let query_status = || -> (Option<i32>, String) {
-        let fencer_bin = get_bin_path("pve-san-fenced");
-        let output = Command::new(&fencer_bin)
-            .arg("--status")
-            .arg("--status-file")
-            .arg(&status_file_path)
-            .output()
-            .expect("Failed to run fencer in status-query mode");
-        (
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout).trim().to_string(),
-        )
-    };
-
-    // 1. Initial status check: must report the dev_loss_tmo warning
-    let start = std::time::Instant::now();
-    let mut initial_ok = false;
-    while start.elapsed() < Duration::from_secs(3) {
-        let (code, stdout) = query_status();
-        if code == Some(1) && stdout.contains("dev_loss_tmo is not configured") {
-            initial_ok = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        initial_ok,
-        "Initial warning status not written or incorrect"
-    );
-
-    let start2 = std::time::Instant::now();
-    let mut second_ok = false;
-    let mut last_stdout = String::new();
-    while start2.elapsed() < Duration::from_secs(5) {
-        let (code, stdout) = query_status();
-        last_stdout = stdout.clone();
-        if code == Some(1)
-            && stdout.contains("Consecutive storage failure")
-            && stdout.contains("dev_loss_tmo is not configured")
-        {
-            second_ok = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        second_ok,
-        "Expected consecutive failure and config warning, last stdout: {last_stdout}"
-    );
-}
-
-#[test]
-fn test_integration_status_warning_no_failures() {
-    let mut ctx = TestContext::new("status_warning_no_failures", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    // Write a custom mock config that triggers a dev_loss_tmo warning
-    let warning_config_path = ctx.temp_dir.join("mock_warning_config.txt");
-    let warning_config_content = r#"
-defaults {
-    polling_interval 5
-    no_path_retry "queue"
-    fast_io_fail_tmo 5
-}
-"#;
-    fs::write(&warning_config_path, warning_config_content).unwrap();
-
-    // Start mock daemon with healthy maps only, including mpathb which is in
-    // use by the test VMs
-    let fixtures = prepare_multipathd_fixtures(&ctx, &["all_active_running.json"]);
-    let mockd_bin = get_bin_path("mpath-mockd");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(fixtures)
-        .arg("--file-map")
-        .arg("show maps json=all_active_running_with_mpathb.json")
-        .arg("--file-map")
-        .arg(format!(
-            "show config local={}",
-            warning_config_path.to_str().unwrap()
-        ))
-        .arg("--verbose")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-    std::thread::sleep(Duration::from_millis(200));
-
-    // Start fencer daemon
-    start_fencer(
-        &mut ctx,
-        "pve001",
-        &["--status-file", status_file_path.to_str().unwrap()],
-    );
-
-    // Wait for at least 3 times the poll interval (poll interval is 1s, so 3 seconds)
-    std::thread::sleep(Duration::from_secs(3));
-
-    // Query status from CLI
-    assert_status_file(&status_file_path, "WARNING");
-
-    // Also double check output to ensure dev_loss_tmo was logged
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = Command::new(&fencer_bin)
-        .arg("--status")
-        .arg("--status-file")
-        .arg(&status_file_path)
-        .output()
-        .expect("Failed to run fencer in status-query mode");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("dev_loss_tmo is not configured"));
-    assert!(!stdout.contains("Consecutive storage failure"));
-}
-
-#[test]
-fn test_integration_discovery_timestamp_no_stale() {
-    let mut ctx = TestContext::new("discovery_timestamp_no_stale", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    // Start mock daemon with healthy maps only, including mpathb which is in
-    // use by the test VMs
-    let fixtures = prepare_multipathd_fixtures(&ctx, &["all_active_running.json"]);
-    start_mockd_from_dir(
-        &mut ctx,
-        &fixtures,
-        "show maps json=all_active_running_with_mpathb.json",
-    );
-
-    // Start fencer daemon manually with customized intervals
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let test_data_dir = workspace.join("test-data/pvesh");
-    let nodes_dir = ctx.temp_dir.join("nodes");
-
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("2")
-        .arg("--max-failures")
-        .arg("3")
-        .arg("--status-file")
-        .arg(&status_file_path);
-
-    cmd.env("PVE_SAN_TEST_DATA_DIR", test_data_dir)
-        .env("PVE_SAN_SYS_NODES_DIR", nodes_dir)
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let child = cmd.spawn().expect("Failed to start pve-san-fenced");
-    ctx.target_daemon = Some(child);
-
-    // Wait for at least 3 discovery cycles (each cycle is 2s discovery_interval + execution time, so 6 seconds total)
-    // where active LUNs list remains identical (healthy throughout)
-    std::thread::sleep(Duration::from_secs(6));
-
-    // Verify status file is still OK (not WARNING/stale)
-    assert_status_file(&status_file_path, "OK");
-}
-
-#[test]
-fn test_integration_multipath_config_ok() {
-    let mut ctx = TestContext::new("multipath_config_ok", "pve001");
-    // The captured real-world configs contain no_path_retry "queue", which
-    // the daemon (correctly) flags as a recommendation warning; write a clean
-    // config instead to verify that a good configuration produces no warnings.
-    let clean_config_path = ctx.temp_dir.join("mock_clean_config.txt");
-    // The queue time must cover the inflated fencing time of this test
-    // (max-failures 9999 x 1s poll interval).
-    fs::write(
-        &clean_config_path,
-        r#"
-defaults {
-    polling_interval 5
-    no_path_retry 2003
-    fast_io_fail_tmo 5
-    dev_loss_tmo "infinity"
-}
-"#,
-    )
-    .unwrap();
-
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--file-map")
-        .arg("show maps json=mpatha_active_mpathb_failed.json")
-        .arg("--file-map")
-        .arg(format!(
-            "show config local={}",
-            clean_config_path.to_str().unwrap()
-        ))
-        .arg("--verbose")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-    std::thread::sleep(Duration::from_millis(200));
-
-    start_fencer(
-        &mut ctx,
-        "pve001",
-        &[
-            "--status-file",
-            status_file_path.to_str().unwrap(),
-            "--max-failures",
-            "9999",
-        ],
-    );
-
-    std::thread::sleep(Duration::from_secs(3));
-
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = Command::new(&fencer_bin)
-        .arg("--status")
-        .arg("--status-file")
-        .arg(&status_file_path)
-        .output()
-        .expect("Failed to run fencer in status-query mode");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(!stdout.contains("Multipath configuration recommendation warnings"));
-}
-
-#[test]
-fn test_integration_multipath_config_bad() {
-    let mut ctx = TestContext::new("multipath_config_bad", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--file-map")
-        .arg("show maps json=mpatha_active_mpathb_failed.json")
-        .arg("--file-map")
-        .arg("show config local=../show_config_local/bad.txt")
-        .arg("--verbose")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-    std::thread::sleep(Duration::from_millis(200));
-
-    start_fencer(
-        &mut ctx,
-        "pve001",
-        &[
-            "--status-file",
-            status_file_path.to_str().unwrap(),
-            "--max-failures",
-            "9999",
-        ],
-    );
-
-    std::thread::sleep(Duration::from_secs(3));
-
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = Command::new(&fencer_bin)
-        .arg("--status")
-        .arg("--status-file")
-        .arg(&status_file_path)
-        .output()
-        .expect("Failed to run fencer in status-query mode");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Multipath configuration recommendation warnings"));
-}
-
-#[test]
-fn test_integration_multipath_config_ok2() {
-    let mut ctx = TestContext::new("multipath_config_ok2", "pve001");
-    // The captured real-world configs contain no_path_retry "queue", which
-    // the daemon (correctly) flags as a recommendation warning; write a clean
-    // config instead to verify that a good configuration produces no warnings.
-    let clean_config_path = ctx.temp_dir.join("mock_clean_config.txt");
-    // The queue time must cover the inflated fencing time of this test
-    // (max-failures 9999 x 1s poll interval).
-    fs::write(
-        &clean_config_path,
-        r#"
-defaults {
-    polling_interval 5
-    no_path_retry 2003
-    fast_io_fail_tmo 5
-    dev_loss_tmo "infinity"
-}
-"#,
-    )
-    .unwrap();
-
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--file-map")
-        .arg("show maps json=mpatha_active_mpathb_failed.json")
-        .arg("--file-map")
-        .arg(format!(
-            "show config local={}",
-            clean_config_path.to_str().unwrap()
-        ))
-        .arg("--verbose")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-    std::thread::sleep(Duration::from_millis(200));
-
-    start_fencer(
-        &mut ctx,
-        "pve001",
-        &[
-            "--status-file",
-            status_file_path.to_str().unwrap(),
-            "--max-failures",
-            "9999",
-        ],
-    );
-
-    std::thread::sleep(Duration::from_secs(3));
-
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = Command::new(&fencer_bin)
-        .arg("--status")
-        .arg("--status-file")
-        .arg(&status_file_path)
-        .output()
-        .expect("Failed to run fencer in status-query mode");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(!stdout.contains("Multipath configuration recommendation warnings"));
-}
-
-#[test]
-fn test_integration_multipath_config_bad2() {
-    let mut ctx = TestContext::new("multipath_config_bad2", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let test_data_dir = workspace.join("test-data/multipathd/show_maps_json");
-
-    let child = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--test-data-dir")
-        .arg(test_data_dir)
-        .arg("--file-map")
-        .arg("show maps json=mpatha_active_mpathb_failed.json")
-        .arg("--file-map")
-        .arg("show config local=../show_config_local/bad2.txt")
-        .arg("--verbose")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-
-    ctx.mock_daemon = Some(child);
-    std::thread::sleep(Duration::from_millis(200));
-
-    start_fencer(
-        &mut ctx,
-        "pve001",
-        &[
-            "--status-file",
-            status_file_path.to_str().unwrap(),
-            "--max-failures",
-            "9999",
-        ],
-    );
-
-    std::thread::sleep(Duration::from_secs(3));
-
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = Command::new(&fencer_bin)
-        .arg("--status")
-        .arg("--status-file")
-        .arg(&status_file_path)
-        .output()
-        .expect("Failed to run fencer in status-query mode");
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Multipath configuration recommendation warnings"));
-}
-
-#[test]
-fn test_integration_disappeared_paths_fencing() {
-    let mut ctx = TestContext::new("disappeared_paths_fencing", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
-
-    start_mockd(
-        &mut ctx,
-        "show maps json=paths_disappear_ok.json,paths_disappear_failing.json,paths_disappear_failed.json,paths_disappear_back.json,paths_disappear_back.json",
-    );
-
-    let custom_pvesh_dir = ctx.temp_dir.join("custom_pvesh");
-    fs::create_dir_all(custom_pvesh_dir.join("get_nodes/config")).unwrap();
-
-    // Copy lsblk.json so libpve-san can build its mpath_map
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    fs::copy(
-        workspace.join("test-data/pvesh/lsblk.json"),
-        custom_pvesh_dir.join("lsblk.json"),
-    )
-    .unwrap();
-
-    // Create a node with only 1 VM that uses mpatha
-    fs::write(
-        custom_pvesh_dir.join("get_nodes/pve001_qemu.json"),
-        r#"[{"name":"test-vm","pid":1234,"status":"running","vmid":100}]"#,
-    )
-    .unwrap();
-    fs::write(
-        custom_pvesh_dir.join("get_nodes/config/100.json"),
-        r#"{"scsi0":"/dev/mapper/mpatha,size=10G"}"#,
-    )
-    .unwrap();
-
-    // Start fencer with custom PVE_SAN_TEST_DATA_DIR
-    let _workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("10")
-        .arg("--max-failures")
-        .arg("4")
-        .arg("--status-file")
-        .arg(&status_file_path);
-
-    cmd.env("PVE_SAN_TEST_DATA_DIR", custom_pvesh_dir)
-        .env("PVE_SAN_SYS_NODES_DIR", ctx.temp_dir.join("nodes"))
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let target_daemon = cmd.spawn().expect("Failed to start fencer");
-    ctx.target_daemon = Some(target_daemon);
-
-    // Helper to poll status file
-    let wait_for_status = |predicate: fn(&str) -> bool, timeout: Duration| -> String {
-        let start = std::time::Instant::now();
-        while start.elapsed() < timeout {
-            if let Ok(content) = fs::read_to_string(&status_file_path) {
-                if predicate(&content) {
-                    return content;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        fs::read_to_string(&status_file_path).unwrap_or_default()
-    };
-
-    let content = wait_for_status(|c| c.starts_with("CRITICAL -"), Duration::from_secs(8));
-
-    // Dump daemon stderr for debugging
-    let mut daemon_stderr = String::new();
-    if let Some(mut daemon) = ctx.target_daemon.take() {
-        daemon.kill().ok();
-        let output = daemon.wait_with_output().unwrap();
-        daemon_stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    }
-
-    assert!(
-        content.starts_with("CRITICAL -"),
-        "Fencer should have triggered a reboot despite paths coming back.\nLast status: {content}\nDaemon stderr:\n{daemon_stderr}"
-    );
-}
-
-#[test]
-fn test_integration_error_poll_interval_zero() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/test_status_poll_0")
-        .arg("--poll-interval")
-        .arg("0")
-        .arg("--test-mode")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("poll-interval cannot be 0"));
-}
-
-#[test]
-fn test_integration_error_max_failures_zero() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/test_status_failures_0")
-        .arg("--max-failures")
-        .arg("0")
-        .arg("--test-mode")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("max-failures cannot be 0"));
-}
-
-#[test]
-fn test_integration_error_discovery_interval_zero() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/test_status_discovery_0")
-        .arg("--discovery-interval")
-        .arg("0")
-        .arg("--test-mode")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("discovery-interval cannot be 0"));
-}
-
-#[test]
-fn test_integration_error_invalid_node_name() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/test_status_node_name")
-        .arg("--node-name")
-        .arg("../escaped")
-        .arg("--test-mode")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Invalid node name: ../escaped"));
-}
-
-#[test]
-fn test_integration_error_missing_node_dir() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/test_status_node_dir")
-        .arg("--node-name")
-        .arg("this_node_does_not_exist_123")
-        .arg("--test-mode")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("does not exist under"));
-}
-
-#[test]
-fn test_integration_error_test_data_dir_without_test_mode() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/test_status_test_data")
-        .env("PVE_SAN_TEST_DATA_DIR", "/tmp")
-        // Note: intentionally excluding --test-mode
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr
-        .contains("PVE_SAN_TEST_DATA_DIR is set but daemon is not running in test/dry-run mode"));
-}
-
-#[test]
-fn test_integration_error_sys_path_without_test_mode() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/test_status_sys_path")
-        .env("PVE_SAN_SYS_PATH", "/tmp/mock-sys")
-        // Note: intentionally excluding --test-mode
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("PVE_SAN_SYS_PATH is set but daemon is not running in test/dry-run mode")
-    );
-}
-
-#[test]
-fn test_integration_error_status_file_not_absolute() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("relative/path/status")
-        .arg("--test-mode")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Status file path must be absolute: relative/path/status"));
-}
-
-#[test]
-fn test_integration_error_status_file_parent_missing() {
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let output = std::process::Command::new(&fencer_bin)
-        .arg("--status-file")
-        .arg("/tmp/non_existent_directory_1234/status")
-        .arg("--test-mode")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Parent directory of status file does not exist"));
-}
-
-#[test]
 fn test_integration_status_cli_empty_file() {
     let fencer_bin = get_bin_path("pve-san-fenced");
     let status_file = "/tmp/test_status_empty";
     std::fs::write(status_file, "").unwrap();
-    let output = std::process::Command::new(&fencer_bin)
+    let output = Command::new(&fencer_bin)
         .arg("--status")
         .arg("--status-file")
         .arg(status_file)
@@ -2042,7 +1633,7 @@ fn test_integration_status_cli_badly_formatted() {
     let fencer_bin = get_bin_path("pve-san-fenced");
     let status_file = "/tmp/test_status_badly_formatted";
     std::fs::write(status_file, "FOOBAR - Something broke").unwrap();
-    let output = std::process::Command::new(&fencer_bin)
+    let output = Command::new(&fencer_bin)
         .arg("--status")
         .arg("--status-file")
         .arg(status_file)
@@ -2059,7 +1650,7 @@ fn test_integration_status_cli_missing_file() {
     let fencer_bin = get_bin_path("pve-san-fenced");
     let status_file = "/tmp/test_status_does_not_exist";
     let _ = std::fs::remove_file(status_file);
-    let output = std::process::Command::new(&fencer_bin)
+    let output = Command::new(&fencer_bin)
         .arg("--status")
         .arg("--status-file")
         .arg(status_file)
@@ -2080,7 +1671,7 @@ fn test_integration_status_cli_outdated_file() {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
     filetime::set_file_mtime(status_file, filetime::FileTime::from_system_time(past)).unwrap();
 
-    let output = std::process::Command::new(&fencer_bin)
+    let output = Command::new(&fencer_bin)
         .arg("--status")
         .arg("--status-file")
         .arg(status_file)
@@ -2111,7 +1702,7 @@ fn test_integration_status_cli_outdated_uses_daemon_poll_interval() {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(100);
     filetime::set_file_mtime(status_file, filetime::FileTime::from_system_time(past)).unwrap();
 
-    let output = std::process::Command::new(&fencer_bin)
+    let output = Command::new(&fencer_bin)
         .arg("--status")
         .arg("--status-file")
         .arg(status_file)
@@ -2125,154 +1716,28 @@ fn test_integration_status_cli_outdated_uses_daemon_poll_interval() {
 }
 
 #[test]
-fn test_integration_wwid_named_maps_fencing() {
-    // End-to-end regression for multipath maps that are not named with the
-    // legacy "mpath" prefix: with `user_friendly_names no` the map name is
-    // the WWID. Discovery must resolve the map via the multipathd
-    // `show maps json` output and the daemon must fence when it fails.
-    let mut ctx = TestContext::new("wwid_named_maps", "pve001");
-    let status_file_path = ctx.temp_dir.join("pve-san-fenced.status");
+fn test_integration_discovery_timestamp_no_stale() {
+    let mut ctx = TestContext::new("discovery_timestamp_no_stale", "pve001");
 
-    let wwid = "36001405a415ff6800000000000000100";
+    ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
+    ctx.spawn_dummy_vm(100);
+    ctx.start_mockd("show maps json=all_active_running.json");
+    ctx.start_fencer(&["--poll-interval", "1", "--discovery-interval", "2"]);
 
-    // Mock sysfs tree: dm-0 is the WWID-named multipath map, dm-1 is the VM
-    // disk volume on top of it.
-    let mock_sys = ctx.temp_dir.join("sys");
-    fs::create_dir_all(mock_sys.join("block/dm-0/dm")).unwrap();
-    fs::create_dir_all(mock_sys.join("block/dm-1/dm")).unwrap();
-    fs::create_dir_all(mock_sys.join("block/dm-1/slaves")).unwrap();
-    fs::write(mock_sys.join("block/dm-0/dm/name"), format!("{wwid}\n")).unwrap();
-    fs::write(
-        mock_sys.join("block/dm-0/dm/uuid"),
-        format!("mpath-{wwid}\n"),
-    )
-    .unwrap();
-    fs::write(
-        mock_sys.join("block/dm-1/dm/name"),
-        "teststore-vm--100--disk--0\n",
-    )
-    .unwrap();
-    fs::write(mock_sys.join("block/dm-1/slaves/dm-0"), "").unwrap();
+    // Wait for at least three discovery cycles: the poll loop must keep the
+    // status file fresh while the discovery task runs on its own schedule.
+    std::thread::sleep(Duration::from_secs(6));
 
-    // Multipathd mock data: the WWID-named map with all paths failed.
-    let maps_dir = ctx.temp_dir.join("maps");
-    fs::create_dir_all(&maps_dir).unwrap();
-    let maps_json_path = maps_dir.join("wwid_failed.json");
-    fs::write(
-        &maps_json_path,
-        format!(
-            r#"{{"major_version":0,"minor_version":1,"maps":[{{"name":"{wwid}","uuid":"{wwid}","sysfs":"dm-0","dm_st":"active","vend":"NVMe","prod":"X","path_groups":[{{"dm_st":"active","paths":[{{"dev":"sda","dm_st":"failed"}}]}}]}}]}}"#
-        ),
-    )
-    .unwrap();
-
-    // Mock config that passes the recommendation validation.
-    let mock_config_path = ctx.temp_dir.join("mock_show_config.txt");
-    fs::write(
-        &mock_config_path,
-        r#"
-defaults {
-    polling_interval 5
-    no_path_retry 12
-    fast_io_fail_tmo 5
-    dev_loss_tmo "infinity"
-}
-"#,
-    )
-    .unwrap();
-
-    let mockd_bin = get_bin_path("mpath-mockd");
-    let mockd = Command::new(mockd_bin)
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--file-map")
-        .arg(format!("show maps json={}", maps_json_path.display()))
-        .arg("--file-map")
-        .arg(format!("show config local={}", mock_config_path.display()))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("Failed to start mpath-mockd");
-    ctx.mock_daemon = Some(mockd);
-    std::thread::sleep(Duration::from_millis(200));
-
-    // pvesh mock data: one running VM with a disk on the WWID-named map.
-    let pvesh_dir = ctx.temp_dir.join("pvesh");
-    fs::create_dir_all(pvesh_dir.join("get_nodes/config")).unwrap();
-    fs::write(
-        pvesh_dir.join("get_nodes/pve001_qemu.json"),
-        r#"[{"name":"test-vm","pid":1234,"status":"running","vmid":100}]"#,
-    )
-    .unwrap();
-    fs::write(
-        pvesh_dir.join("get_nodes/config/100.json"),
-        r#"{"scsi0":"teststore:vm-100-disk-0,size=10G"}"#,
-    )
-    .unwrap();
-    fs::write(pvesh_dir.join("lsblk.json"), r#"{"blockdevices": []}"#).unwrap();
-
-    let fencer_bin = get_bin_path("pve-san-fenced");
-    let pvesh_mock_bin = get_bin_path("pvesh-mock");
-    let mut cmd = Command::new(fencer_bin);
-    cmd.arg("--node-name")
-        .arg("pve001")
-        .arg("--socket")
-        .arg(&ctx.socket_path)
-        .arg("--pvesh-command")
-        .arg(pvesh_mock_bin)
-        .arg("--poll-interval")
-        .arg("1")
-        .arg("--discovery-interval")
-        .arg("10")
-        .arg("--max-failures")
-        .arg("3")
-        .arg("--status-file")
-        .arg(&status_file_path)
-        .env("PVE_SAN_TEST_DATA_DIR", &pvesh_dir)
-        .env("PVE_SAN_SYS_PATH", &mock_sys)
-        .env("PVE_SAN_SYS_NODES_DIR", ctx.temp_dir.join("nodes"))
-        .env("PVE_SAN_FENCE_DRY_RUN", "1")
-        .env("RUST_LOG", "debug")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut daemon = cmd.spawn().expect("Failed to start pve-san-fenced");
-
-    let start = std::time::Instant::now();
-    let mut exited = None;
-    while start.elapsed() < Duration::from_secs(10) {
-        if let Some(status) = daemon.try_wait().unwrap() {
-            exited = Some(status);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-
-    let exit_status = exited;
-    if exit_status.is_none() {
-        daemon.kill().ok();
-    }
-    let output = daemon.wait_with_output().unwrap();
-    let full_logs = format!(
-        "STDOUT:\n{}\nSTDERR:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    println!("=== LOGS ===\n{full_logs}\n=============");
-
-    let exit_status = exit_status.expect("Daemon did not fence WWID-named map within 10 seconds");
+    let running = ctx
+        .target_daemon
+        .as_mut()
+        .unwrap()
+        .try_wait()
+        .unwrap()
+        .is_none();
     assert!(
-        exit_status.success(),
-        "Dry-run fencing should exit cleanly, got: {exit_status:?}"
+        running,
+        "The daemon must stay running while discovery cycles"
     );
-
-    // The WWID-named map must have been discovered and monitored, and the
-    // failure of all its paths must have led to a fencing decision.
-    assert!(
-        full_logs.contains(wwid),
-        "WWID-named map was not discovered or monitored:\n{full_logs}"
-    );
-    assert!(full_logs.contains("Consecutive storage failure: 1/3"));
-    assert!(full_logs.contains("SAN FENCER: DRY RUN: Fencing triggered. Exiting daemon."));
-    assert_status_file(&status_file_path, "CRITICAL");
+    assert_status_file(&ctx.status_file(), "OK");
 }

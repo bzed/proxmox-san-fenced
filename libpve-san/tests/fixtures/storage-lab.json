@@ -1,0 +1,24 @@
+[
+    {
+        "content": "images,iso,snippets,backup,vztmpl,rootdir",
+        "disable": 0,
+        "path": "/var/lib/vz",
+        "storage": "local",
+        "type": "dir"
+    },
+    {
+        "content": "images,rootdir",
+        "disable": 0,
+        "storage": "local-lvm",
+        "thinpool": "data",
+        "type": "lvmthin",
+        "vgname": "pve"
+    },
+    {
+        "content": "images,rootdir",
+        "disable": 0,
+        "storage": "san-storage-01",
+        "type": "lvm",
+        "vgname": "vg-san-01"
+    }
+]

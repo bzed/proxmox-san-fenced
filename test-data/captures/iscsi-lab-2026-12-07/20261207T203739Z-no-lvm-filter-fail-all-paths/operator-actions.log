@@ -1,0 +1,21 @@
+2026-12-07T20:37:37.971Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T20:37:37.989Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T20:37:38.010Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T20:37:38.036Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T20:37:38.133Z multipath.conf variant fail installed, multipathd reconfigured
+2026-12-07T20:37:38.892Z ready: 2 paths active, VM 100 running as PID 71186
+2026-12-07T20:37:39.103Z LVM sd filter off: global_filter=["r|/dev/zd.*|","r|/dev/rbd.*|","r|/dev/nbd.*|"]
+ /dev/mapper/mpatha vg-san 
+2026-12-07T20:37:39.385Z capture started: scenario no-lvm-filter-fail-all-paths pid 92867 args: --stop-when-settled
+2026-12-07T20:37:59.415Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-07T20:37:59.443Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-07T20:38:39.463Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T20:38:39.477Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T20:39:25.462Z capture stopped by itself
+2026-12-07T20:39:25.566Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T20:39:25.579Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T20:39:25.592Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T20:39:25.604Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T20:39:25.869Z fetched to /var/tmp/pvesan-lab/captures/20261207T203739Z-no-lvm-filter-fail-all-paths
+2026-12-07T20:39:26.070Z LVM sd filter on: global_filter=["r|/dev/sd.*|","r|/dev/zd.*|","r|/dev/rbd.*|","r|/dev/nbd.*|"]
+ /dev/mapper/mpatha vg-san 

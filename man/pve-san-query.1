@@ -1,4 +1,4 @@
-.TH PVE-SAN-QUERY 1 "September 2026" "Version 0.2.0" "PVE SAN Fenced Tools"
+.TH PVE-SAN-QUERY 1 "September 2026" "Version 0.4.0" "PVE SAN Fenced Tools"
 .SH NAME
 pve-san-query \- Query Proxmox VE hosts for SAN/FC storage information
 .SH SYNOPSIS
@@ -11,6 +11,43 @@ pve-san-query \- Query Proxmox VE hosts for SAN/FC storage information
 .SH DESCRIPTION
 .B pve-san-query
 is a command-line tool that retrieves details of running virtual machines, their configured disks, and underlying device-mapper block devices from a Proxmox VE node. The output is structured and returned as a JSON object.
+.PP
+Each VM entry also reports whether it is protected by multipath and, if not,
+why, so the output can be used to check the fencing decision without running
+the daemon.
+.SH OUTPUT
+The JSON object has a
+.B node
+field, a
+.B vms
+array and optional
+.B block_devices
+and
+.B multipath_devices
+fields. Each VM entry carries a
+.B protected
+flag and a
+.B reason
+string:
+.TP
+.B protected
+True when at least one disk of the VM is a thick LVM volume whose device chain
+reaches a multipath map and the QEMU process of the VM is running; only such a
+VM is protected by the fencer.
+.TP
+.B reason
+Why the VM is not protected, e.g.\&
+.BR lvm-thin " on multipath"
+(the disk lives on an LVM-thin pool), a non-LVM disk on multipath, or a
+missing QEMU process. Null when the VM is protected.
+.PP
+Disks on a
+.B zfs
+or
+.B zfspool
+storage are not resolved to a multipath map: the pool's virtual devices are
+only known to the ZFS tools, not to sysfs or the proc mount table, so a VM
+whose disks all live on such a storage is never reported as protected.
 .SH OPTIONS
 .TP
 .BI \-n ", " \-\-node " name"
@@ -27,5 +64,12 @@ Enable pretty-printed formatting for the JSON output.
 .TP
 .B \-v ", " \-\-verbose
 Enable verbose logging/output.
+.SH ENVIRONMENT
+.TP
+.B PVE_SAN_STORAGE_CFG
+Path of the storage configuration file read by the \fBlocal-files\fR query mode (default: /etc/pve/storage.cfg). The variable is ignored in \fBpvesh\fR mode, where the pvesh command decides what \fBget /storage\fR returns.
+.TP
+.B PVE_SAN_SYS_PATH
+Root of the sysfs tree used to resolve the device-mapper topology of the VM disks (default: /sys).
 .SH AUTHOR
 Bernd Zeimetz <bernd@bzed.de>

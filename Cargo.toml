@@ -1,6 +1,6 @@
 [package]
 name = "pve-san-fenced"
-version = "0.2.0"
+version = "0.4.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 authors = ["Bernd Zeimetz <bernd@bzed.de>"]
@@ -17,9 +17,20 @@ env_logger = "0.10"
 clap = { workspace = true }
 tracing = { workspace = true }
 regex = "1.12.4"
+rustix = { workspace = true, features = ["std", "process", "fs"] }
 
 [workspace]
-members = ["libmultipath", "libpve-san", "tools/mpath-query", "tools/mpath-mockd", "tools/pve-san-query", "tools/pvesh-mock"]
+members = [
+    "libmultipath",
+    "libpve-san",
+    "libsan-anonymize",
+    "tools/mpath-query",
+    "tools/mpath-mockd",
+    "tools/pve-san-query",
+    "tools/pvesh-mock",
+    "tools/pve-san-capture",
+    "tools/pve-san-replay",
+]
 resolver = "2"
 
 [workspace.dependencies]
@@ -30,6 +41,9 @@ serde_json = "1.0"
 thiserror = "2.0"
 tokio = { version = "1.0", features = ["rt", "sync", "macros", "process"] }
 tracing = "0.1"
+regex = "1.12.4"
+humantime = "2.3.0"
+rustix = { version = "1.1.5", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
 filetime = "0.2.29"

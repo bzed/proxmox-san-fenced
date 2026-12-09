@@ -4,3 +4,4 @@
 /build-output
 /test_parse
 *.swp
+.superpowers/

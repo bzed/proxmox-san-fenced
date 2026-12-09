@@ -1,0 +1,21 @@
+2026-12-09T08:51:58.999Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:51:59.018Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:51:59.035Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-09T08:51:59.050Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-09T08:51:59.146Z multipath.conf variant fail installed, multipathd reconfigured
+2026-12-09T08:52:00.897Z qm start 100
+2026-12-09T08:52:41.090Z ready: 2 paths active, VM 100 running as PID 5851
+2026-12-09T08:52:41.352Z capture started: scenario fenced-fail-all-paths pid 6084 args: --stop-when-settled
+2026-12-09T08:52:41.528Z pve-san-fenced started (live mode) pid 6119, recording to /root/captures/fenced-fail-all-paths.fenced/recording
+2026-12-09T08:53:01.592Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-09T08:53:01.606Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-09T08:54:41.644Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:54:41.657Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:55:21.914Z pve-san-fenced stopped: 1
+WARNING - map mpatha: no_path_retry fail: VMs get I/O errors before they are killed (poll_interval=5s) (recording=/root/captures/fenced-fail-all-paths.fenced/recording)
+2026-12-09T08:55:42.437Z capture stopped by itself
+2026-12-09T08:55:42.551Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-09T08:55:42.562Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-09T08:55:42.576Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-09T08:55:42.590Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-09T08:55:42.962Z fetched to /var/tmp/pvesan-lab/captures/20261209T085241Z-fenced-fail-all-paths

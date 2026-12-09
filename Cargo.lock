@@ -62,6 +62,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitflags"
+version = "2.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+
+[[package]]
 name = "bytes"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -201,11 +207,11 @@ checksum = "68ab91017fe16c622486840e4c83c9a37afeff978bd239b5293d61ece587de66"
 
 [[package]]
 name = "libmultipath"
-version = "0.2.0"
+version = "0.4.0"
 
 [[package]]
 name = "libpve-san"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "lsblk",
@@ -215,6 +221,20 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "libsan-anonymize"
+version = "0.4.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "linux-raw-sys"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "log"
@@ -251,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "mpath-mockd"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -259,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "mpath-query"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "libmultipath",
@@ -299,8 +319,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pve-san-capture"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "humantime",
+ "libmultipath",
+ "libsan-anonymize",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pve-san-fenced"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "env_logger",
@@ -309,6 +344,7 @@ dependencies = [
  "libpve-san",
  "log",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",
@@ -317,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "pve-san-query"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "libpve-san",
@@ -326,8 +362,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pve-san-replay"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "libpve-san",
+ "libsan-anonymize",
+ "pve-san-fenced",
+ "serde_json",
+]
+
+[[package]]
 name = "pvesh-mock"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -370,6 +417,19 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "rustix"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+dependencies = [
+ "bitflags",
+ "errno",
+ "libc",
+ "linux-raw-sys",
+ "windows-sys",
+]
 
 [[package]]
 name = "serde"

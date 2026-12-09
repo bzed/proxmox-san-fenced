@@ -1,0 +1,16 @@
+version: 2
+ethernets:
+  mgmt:
+    match: {macaddress: "${TARGET_MAC_MGMT}"}
+    set-name: mgmt0
+    dhcp4: true
+  sana:
+    match: {macaddress: "${TARGET_MAC_A}"}
+    set-name: sana0
+    dhcp4: true
+    dhcp4-overrides: {use-routes: false, use-dns: false}
+  sanb:
+    match: {macaddress: "${TARGET_MAC_B}"}
+    set-name: sanb0
+    dhcp4: true
+    dhcp4-overrides: {use-routes: false, use-dns: false}

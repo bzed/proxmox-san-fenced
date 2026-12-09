@@ -1,0 +1,28 @@
+scenario: paths-sequential
++32.876s mpatha paths: 2 -> 1
++32.876s mpatha path sda: dm_st=failed chk_st=faulty
++52.877s mpatha queueing: 12 chk -> 61 sec
++52.877s mpatha dead: true
++52.877s mpatha paths: 1 -> 0
++52.877s mpatha path sdb: dm_st=failed chk_st=faulty
++53.877s mpatha queueing: 61 sec -> 60 sec
++54.877s mpatha queueing: 60 sec -> 59 sec
++55.877s mpatha queueing: 59 sec -> 58 sec
++56.878s mpatha queueing: 58 sec -> 57 sec
++57.877s mpatha queueing: 57 sec -> 56 sec
++58.877s mpatha queueing: 56 sec -> 55 sec
++59.877s mpatha queueing: 55 sec -> 54 sec
++60.877s mpatha queueing: 54 sec -> 53 sec
++61.876s mpatha queueing: 53 sec -> 52 sec
++62.877s mpatha queueing: 52 sec -> 51 sec
++63.877s mpatha queueing: 51 sec -> 50 sec
++64.876s mpatha queueing: 50 sec -> 49 sec
++65.877s mpatha queueing: 49 sec -> 48 sec
++66.877s mpatha queueing: 48 sec -> 47 sec
++67.877s mpatha queueing: 47 sec -> 46 sec
++68.877s mpatha queueing: 46 sec -> 12 chk
++68.877s mpatha dead: false
++68.877s mpatha paths: 0 -> 1
++68.877s mpatha path sdb: dm_st=active chk_st=ready
++88.877s mpatha paths: 1 -> 2
++88.877s mpatha path sda: dm_st=active chk_st=ready

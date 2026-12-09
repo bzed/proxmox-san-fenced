@@ -1,0 +1,17 @@
+2026-12-07T18:56:04.385Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T18:56:04.398Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T18:56:04.411Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T18:56:04.423Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T18:56:04.510Z multipath.conf variant queue installed, multipathd reconfigured
+2026-12-07T18:56:05.141Z ready: 2 paths active, VM 100 running as PID 57550
+2026-12-07T18:56:05.402Z capture started: scenario queue-kill-dead pid 59562 args: --stop-when-settled --kill-pid 57550 --kill-map mpatha --kill-when dead --kill-delay 10
+2026-12-07T18:56:25.427Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-07T18:56:25.440Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-07T18:58:35.631Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T18:58:35.718Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T18:59:38.058Z capture stopped by itself
+2026-12-07T18:59:38.270Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-07T18:59:38.360Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-07T18:59:38.392Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-07T18:59:38.447Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-07T18:59:38.943Z fetched to /var/tmp/pvesan-lab/captures/20261207T185605Z-queue-kill-dead

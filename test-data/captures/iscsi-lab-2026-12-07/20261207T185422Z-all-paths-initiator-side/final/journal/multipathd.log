@@ -1,0 +1,19 @@
+2026-12-07T18:54:57.667789+00:00 pve001 multipathd[330]: sda: mark as failed
+2026-12-07T18:54:57.667789+00:00 pve001 multipathd[330]: mpatha: remaining active paths: 1
+2026-12-07T18:54:57.667789+00:00 pve001 multipathd[330]: sdb: mark as failed
+2026-12-07T18:54:57.667789+00:00 pve001 multipathd[330]: mpatha: Entering recovery mode: max_retries=12
+2026-12-07T18:54:57.667789+00:00 pve001 multipathd[330]: mpatha: remaining active paths: 0
+2026-12-07T18:54:58.567316+00:00 pve001 multipathd[330]: mpatha: sda - path offline
+2026-12-07T18:54:58.567316+00:00 pve001 multipathd[330]: mpatha: sdb - path offline
+2026-12-07T18:55:05.568116+00:00 pve001 multipathd[330]: mpatha: sda - path offline
+2026-12-07T18:55:05.568116+00:00 pve001 multipathd[330]: mpatha: sdb - path offline
+2026-12-07T18:55:24.569818+00:00 pve001 multipathd[330]: mpatha: sda - directio checker reports path is down
+2026-12-07T18:55:24.569818+00:00 pve001 multipathd[330]: mpatha: sdb - directio checker reports path is down
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: mpatha: sda - directio checker reports path is up
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: 8:0: reinstated
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: mpatha: queue_if_no_path enabled
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: mpatha: Recovered to normal mode
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: mpatha: remaining active paths: 1
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: mpatha: sdb - directio checker reports path is up
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: 8:16: reinstated
+2026-12-07T18:55:43.578753+00:00 pve001 multipathd[330]: mpatha: remaining active paths: 2
