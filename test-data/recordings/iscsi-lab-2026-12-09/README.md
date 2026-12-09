@@ -10,10 +10,12 @@ Each directory is the output of
 which anonymized every record and passed the leak check; each directory has
 the `README.md` stub the export writes. The kill and fail runs recorded an
 incident (the history under `incident-*/rolling/`); the export flattens
-every recording into one `rolling/` segment. These runs predate the fix
-that also starts an incident on a dead map, an unreachable multipathd or
-an escalation, so the queue and recover runs had none; the decisions and
-the replay are not affected.
+every recording into one `rolling/` segment. The first four runs predate
+the fix that also starts an incident on a dead map, an unreachable
+multipathd or an escalation, so their queue and recover runs had none; the
+two `pr1` runs (the PR #1 `multipath.conf`) ran with it and both have an
+incident from the moment the map died. The decisions and the replay are
+not affected.
 
 `pve-san-replay run <directory>` replays every recording with exit code 0
 (no difference between the recorded and the regenerated actions, no `seq`

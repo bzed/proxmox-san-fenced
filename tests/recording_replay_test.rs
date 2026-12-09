@@ -2,7 +2,7 @@
 //!
 //! Every directory of `test-data/recordings/iscsi-lab-2026-12-09/` is a
 //! `pve-san-replay export` of a recording the 0.4.0 daemon wrote on the
-//! iSCSI lab (`lab/iscsi-multipath/run-scenario.sh` scenarios 16-19). Each
+//! iSCSI lab (`lab/iscsi-multipath/run-scenario.sh` scenarios 16-21). Each
 //! test reads the recording, replays its observations through a fresh
 //! decision core with the recorded options, and checks that
 //!
@@ -97,6 +97,27 @@ fn fenced_all_paths_recover_takes_no_action() {
     // end: no kill, no escalation.
     assert_eq!(
         fencing_decisions("20261209T085942Z-fenced-all-paths-recover"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn fenced_pr1_all_paths_kill_off_kills_the_vm_once() {
+    // The PR #1 multipath.conf (no_path_retry 15, dev_loss_tmo 30,
+    // fast_io_fail_tmo 5): the map queues for 75 s, then the daemon kills
+    // the test VM once; no escalation.
+    assert_eq!(
+        fencing_decisions("20261209T091940Z-fenced-pr1-all-paths-kill-off"),
+        vec!["kill VM 100 on mpatha".to_string()]
+    );
+}
+
+#[test]
+fn fenced_pr1_all_paths_recover_takes_no_action() {
+    // The PR #1 multipath.conf with the paths back after 25 s, inside the
+    // 75 s queueing window: no kill, no escalation.
+    assert_eq!(
+        fencing_decisions("20261209T092439Z-fenced-pr1-all-paths-recover"),
         Vec::<String>::new()
     );
 }
