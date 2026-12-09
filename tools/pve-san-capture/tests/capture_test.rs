@@ -23,20 +23,24 @@ fn workspace() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Path of a workspace binary next to the test executable.
+/// Path of a workspace binary.
+///
+/// The binaries live in the profile directory (`target/debug`); the test
+/// executable sits below it, in `deps/` with the classic Cargo layout or in
+/// `build/<package>/<hash>/out/` with the newer build-dir layout, so the
+/// nearest ancestor directory that holds `name` is used.
 fn bin(name: &str) -> PathBuf {
-    let mut path = std::env::current_exe().expect("test executable path");
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    let path = path.join(name);
-    assert!(
-        path.exists(),
-        "{} is missing, run `cargo test --workspace`",
-        path.display()
-    );
-    path
+    let exe = std::env::current_exe().expect("test executable path");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} is missing above {}, run `cargo test --workspace`",
+                exe.display()
+            )
+        })
 }
 
 struct Ctx {
