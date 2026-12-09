@@ -202,9 +202,44 @@ impl Serialize for RecordBody {
     }
 }
 
+/// Reads a [`RecordBody`] through a buffered [`serde_json::Value`].
+///
+/// The flattened `Observation`/`Action` payloads are decoded from the value
+/// directly instead of through `BodyFormat`'s derived implementation: serde
+/// buffers a flattened field as generic content, which cannot turn the string
+/// keys of a JSON object back into integers, so an observation with a
+/// `vmid`-keyed map (`PidDir`) would not parse. Decoding from a
+/// `serde_json::Value` parses such keys.
 impl<'de> Deserialize<'de> for RecordBody {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let format = BodyFormat::deserialize(deserializer)?;
+        use serde::de::Error;
+
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let fields = value
+            .as_object_mut()
+            .ok_or_else(|| D::Error::custom("a record body must be a JSON object"))?;
+        match fields.get("kind").and_then(serde_json::Value::as_str) {
+            Some("observation") => {
+                fields.remove("kind");
+                let observation = serde_json::from_value(value).map_err(D::Error::custom)?;
+                return Ok(Self::Observation(observation));
+            }
+            Some("action") => {
+                fields.remove("kind");
+                let observation_seq = fields
+                    .remove("observation_seq")
+                    .ok_or_else(|| D::Error::missing_field("observation_seq"))?;
+                let observation_seq =
+                    serde_json::from_value(observation_seq).map_err(D::Error::custom)?;
+                let action = serde_json::from_value(value).map_err(D::Error::custom)?;
+                return Ok(Self::Action {
+                    observation_seq,
+                    action,
+                });
+            }
+            _ => {}
+        }
+        let format = BodyFormat::deserialize(value).map_err(D::Error::custom)?;
         Ok(match format {
             BodyFormat::Header { header } => Self::Header(header),
             BodyFormat::Config { text, maps } => Self::Config { text, maps },
@@ -341,6 +376,20 @@ mod tests {
                 raw: Ok("[{\"map\":\"mpatha\"}]".into()),
             },
             RecordBody::Observation(Observation::DiscoveryDone),
+            // Integer map keys (vmid -> PID) inside the flattened payload:
+            // the daemon writes this observation every poll.
+            RecordBody::Observation(Observation::PidDir(BTreeMap::from([(100, 9068)]))),
+            RecordBody::Observation(Observation::KillResult {
+                vmid: 100,
+                pid: 9068,
+                outcome: crate::fencing::KillOutcome::Failed("EPERM".into()),
+            }),
+            RecordBody::Observation(Observation::Liveness {
+                vmid: 100,
+                pid: 9068,
+                state: crate::fencing::Liveness::Gone,
+            }),
+            RecordBody::Observation(Observation::Discovery(Err("pvesh failed".into()))),
             RecordBody::Action {
                 observation_seq: 42,
                 action: Action::Kill {
