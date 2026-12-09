@@ -76,6 +76,13 @@ pub enum ValueKind {
     Revision,
     /// A VM tag.
     Tag,
+    /// A multipath map name that is neither a WWID nor one of the generic
+    /// `mpath<letters>` friendly names: a site-chosen alias. Learning a map
+    /// name also registers its `map_<name>` and `config_<name>` issue-key
+    /// forms, so the status issues the decision core keys by map name are
+    /// rewritten with the prefix kept (the regenerated keys stay the ones the
+    /// core builds), and the bare name is replaced everywhere it appears.
+    MapName,
 }
 
 /// Values never worth learning: they would rewrite JSON literals, PVE paths and unit names.
@@ -102,6 +109,10 @@ enum Derive {
     WithoutHexPrefix,
     /// dm-escaped: `-` doubled.
     Escaped,
+    /// The `map_` status-issue key form of a map name.
+    MapIssue,
+    /// The `config_` status-issue key form of a map name.
+    ConfigIssue,
 }
 
 impl Derive {
@@ -111,6 +122,8 @@ impl Derive {
             Derive::WwidAsWwn => format!("0x{}", &base[1..]),
             Derive::WithoutHexPrefix => base.strip_prefix("0x").unwrap_or(base).to_string(),
             Derive::Escaped => base.replace('-', "--"),
+            Derive::MapIssue => format!("map_{base}"),
+            Derive::ConfigIssue => format!("config_{base}"),
         }
     }
 }
@@ -241,6 +254,15 @@ impl Anonymizer {
             }
             ValueKind::VgName | ValueKind::LvName => {
                 forms.push((real.replace('-', "--"), Derive::Escaped));
+            }
+            ValueKind::MapName => {
+                // The status issues of the decision core key a map by
+                // `map_<name>` and `config_<name>`; the prefixed forms keep
+                // the prefix so the rewritten keys stay the keys the core
+                // regenerates, while the bare name replaces every other
+                // occurrence (the Maps reply, the config, the discovery).
+                forms.push((format!("map_{real}"), Derive::MapIssue));
+                forms.push((format!("config_{real}"), Derive::ConfigIssue));
             }
             ValueKind::Serial
             | ValueKind::NodeName
@@ -468,6 +490,36 @@ mod tests {
             "mpath-360000000000000000000000000000001 360000000000000000000000000000001 \
              0x60000000000000000000000000000001 /dev/vg-san-01/lv-0001 \
              /dev/mapper/vg--san--01-lv--0001"
+        );
+    }
+
+    #[test]
+    fn map_name_rewrites_the_bare_name_and_both_issue_key_forms() {
+        // A site-chosen map alias: the bare name, the `map_` and the
+        // `config_` issue-key forms all rewrite to one placeholder, the
+        // prefixes of the issue keys stay so the decision core regenerates
+        // the same keys.
+        let mut anon = Anonymizer::new();
+        anon.learn(ValueKind::MapName, "db_customerX_lun3");
+        assert_eq!(
+            text(&mut anon, "db_customerX_lun3"),
+            "san-map-01",
+            "the bare name"
+        );
+        assert_eq!(
+            text(&mut anon, "map_db_customerX_lun3"),
+            "map_san-map-01",
+            "the map issue key"
+        );
+        assert_eq!(
+            text(&mut anon, "config_db_customerX_lun3"),
+            "config_san-map-01",
+            "the config issue key"
+        );
+        // The message form (the name bordered by spaces) uses the bare name.
+        assert_eq!(
+            text(&mut anon, "map db_customerX_lun3 dead"),
+            "map san-map-01 dead"
         );
     }
 

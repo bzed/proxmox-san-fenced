@@ -55,13 +55,17 @@ recording with a \fBseq\fR gap (dropped records) makes the result only a
 lower bound, and the tool reports it.
 .SS export
 Reads the recording below \fIfrom\fR, learns the real values it carries (the
-\&\fBMaps\fR map identities, the discovery VM names, the header host) and
-writes the same record stream to \fIto\fR, with every learned value replaced
-by a stable placeholder. The tree carries a \fBREADME.md\fR stub with the
-anonymized header record. Map names are never learned: they key the recorded
-decisions, so replacing them would break the replay of the exported tree. A
-recording that still leaks a real value is refused and the half\-written tree
-is removed.
+\&\fBMaps\fR map identities, the site\-chosen map aliases, the discovery VM
+names, the header host) and writes the same record stream to \fIto\fR, with
+every learned value replaced by a stable placeholder. The tree carries a
+\&\fBREADME.md\fR stub with the anonymized header record. A map name that is a
+site\-chosen alias (neither a WWID nor one of the generic \fBmpath\fR friendly
+names) is rewritten consistently everywhere it appears: the raw \fBMaps\fR
+replies, the \fBConfig\fR records, the \fBmap_\fR and \fBconfig_\fR issue keys
+and their messages, and every action and observation that carries the map name,
+so the exported tree replays into the same decisions the recording made. The
+generic friendly names are kept as they are. A recording that still leaks a
+real value is refused and the half\-written tree is removed.
 .SS from\-capture
 Builds the record stream of a \fBpve-san-capture\fR run directory and writes
 it below \fIout\fR. The storage definitions the discovery resolves against

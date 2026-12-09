@@ -1,11 +1,15 @@
 //! Anonymized export of a recording for publication into `test-data/`.
 //!
 //! The recording is read, the real values it carries are learned (the map
-//! identity of every `Maps` record, the VM names of every discovery, the
-//! host of the header) and every record is rewritten through the
-//! anonymizer. The map names themselves are never learned: they key the
-//! recorded decisions, so replacing them would break the replay of the
-//! exported tree.
+//! identities of every `Maps` record, the map names that are neither WWID
+//! names nor the generic `mpath<letters>` friendly names, the VM names of
+//! every discovery, the host of the header) and every record is rewritten
+//! through the anonymizer. A learned map name is rewritten consistently
+//! wherever it appears — the raw `Maps` replies, the `Config` records, the
+//! `map_<name>` and `config_<name>` issue keys and the messages, and every
+//! `Action`/`Observation` that carries a map name: the issue-key replacement
+//! keeps the `map_`/`config_` prefix, so the exported tree replays into the
+//! same decisions the decision core regenerated from it.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -23,8 +27,40 @@
 use std::path::Path;
 
 use libsan_anonymize::{harvest_maps, Anonymizer, ValueKind};
-use pve_san_fenced::fencing::Observation;
+use pve_san_fenced::fencing::{Action, EscalationReason, Observation};
 use pve_san_fenced::record::{read_recording, Header, Record, RecordBody};
+
+/// Learns a multipath map name unless it is one of the generic `mpath<letters>`
+/// friendly names multipathd assigns without site input: those carry no site
+/// information and keep their name. A learned name also registers its
+/// `map_<name>` and `config_<name>` issue-key forms, so the status issues the
+/// decision core keys by map name are rewritten with the prefix kept: the
+/// regenerated keys stay the keys the core builds, and the exported tree
+/// replays into the same decisions.
+fn learn_map_name(anon: &mut Anonymizer, name: &str) {
+    let friendly = name
+        .strip_prefix("mpath")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_lowercase()));
+    if friendly {
+        return;
+    }
+    anon.learn(ValueKind::MapName, name);
+}
+
+/// The map names of a raw `show maps json` reply, in reply order. An
+/// unparseable reply contributes nothing (the harvest functions parse
+/// leniently; the pattern scrubbers are the second line of defence).
+fn map_names_from_maps_raw(raw: &str) -> Vec<String> {
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    doc["maps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|map| map["name"].as_str().map(str::to_string))
+        .collect()
+}
 
 /// Write the record stream below `out`: one rolling segment carrying every
 /// record in `seq` order, the header first.
@@ -62,31 +98,60 @@ pub(crate) fn export(dir: &Path, out: &Path) -> Result<(), String> {
             RecordBody::Header(header) => {
                 anon.learn(ValueKind::NodeName, &header.host);
             }
-            // Config, the `Maps` transport error, the action records and the
-            // recorder's own events carry no real value this export rewrites.
-            RecordBody::Config { .. } => {}
+            RecordBody::Config { maps, .. } => {
+                for (name, config) in maps {
+                    learn_map_name(&mut anon, name);
+                    learn_map_name(&mut anon, &config.name);
+                }
+            }
             RecordBody::Maps { raw } => {
                 if let Ok(text) = raw {
                     harvest_maps(&mut anon, text.as_bytes());
+                    for name in map_names_from_maps_raw(text) {
+                        learn_map_name(&mut anon, &name);
+                    }
                 }
             }
             RecordBody::Observation(observation) => match observation {
-                // The per-poll maps observation is redundant with the raw
-                // `Maps` record that the recorder also stores, and the replay
-                // re-parses that raw text, so there is nothing to learn here.
-                Observation::Maps(Ok(_)) | Observation::Maps(Err(_)) => {}
+                // The per-poll maps reach the recorder as the raw `Maps` reply
+                // (learned above) and the `Config` record, and the replay
+                // re-parses that raw text; the parsed observation is redundant
+                // and `MultipathMap`'s name field is crate-private, so there is
+                // nothing to learn here.
+                Observation::Maps(Ok(_)) => {}
+                Observation::Maps(Err(_)) => {}
+                Observation::Config(maps) => {
+                    for (name, config) in maps {
+                        learn_map_name(&mut anon, name);
+                        learn_map_name(&mut anon, &config.name);
+                    }
+                }
                 Observation::Discovery(Ok(discovery)) => {
                     for vm in &discovery.vms {
                         anon.learn(ValueKind::VmName, &vm.name);
+                        for name in &vm.maps {
+                            learn_map_name(&mut anon, name);
+                        }
                     }
                 }
                 Observation::Discovery(Err(_)) => {}
-                Observation::Config(_) => {}
                 Observation::PidDir(_) | Observation::KillResult { .. } => {}
                 Observation::Liveness { .. } => {}
                 Observation::DiscoveryDone => {}
             },
-            RecordBody::Action { .. } => {}
+            RecordBody::Action { action, .. } => match action {
+                Action::Kill { map, .. } => learn_map_name(&mut anon, map),
+                Action::Escalate(reason) => match reason {
+                    EscalationReason::KillTimeout { map, .. } => learn_map_name(&mut anon, map),
+                    EscalationReason::QueuesForever { map } => learn_map_name(&mut anon, map),
+                    EscalationReason::NoQueueTime { map } => learn_map_name(&mut anon, map),
+                },
+                Action::CheckLiveness { .. }
+                | Action::RunDiscovery
+                | Action::SetIssue { .. }
+                | Action::ClearIssue { .. }
+                | Action::Log { .. } => {}
+            },
             RecordBody::Recorder(_) => {}
         }
     }

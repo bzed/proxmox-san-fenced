@@ -95,6 +95,55 @@ fn write_records_tree(dir: &Path, records: &[Record]) {
     std::fs::write(rolling.join(name), content).unwrap();
 }
 
+/// Writes `records` into a single rolling segment under `dir`, renaming every
+/// occurrence of the map name `from` to the site-chosen alias `to`. The
+/// serialized JSON keeps its structure: the map name only ever sits inside a
+/// JSON string (a value or an object key), so replacing its bytes is a valid
+/// rename of the map everywhere the record references it.
+fn write_renamed_tree(dir: &Path, records: &[Record], from: &str, to: &str) {
+    let rolling = dir.join("rolling");
+    std::fs::create_dir_all(&rolling).unwrap();
+    let mut content = Vec::new();
+    for record in records {
+        let line = serde_json::to_vec(record).unwrap();
+        let from = from.as_bytes();
+        let to = to.as_bytes();
+        let mut renamed = Vec::with_capacity(line.len());
+        let mut i = 0;
+        while i < line.len() {
+            if line[i..].starts_with(from) {
+                renamed.extend_from_slice(to);
+                i += from.len();
+            } else {
+                renamed.push(line[i]);
+                i += 1;
+            }
+        }
+        content.extend_from_slice(&renamed);
+        content.push(b'\n');
+    }
+    let name = format!("segment-{}.jsonl", records[0].wall);
+    std::fs::write(rolling.join(name), content).unwrap();
+}
+
+/// The concatenated bytes of every file below `dir`: the bytes the export
+/// wrote, for the leak assertion.
+fn all_written_bytes(dir: &Path) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.extend_from_slice(&std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
 /// The exit code of `pve-san-replay <args>`.
 fn run_cli(args: &[&str]) -> i32 {
     let status = Command::new(bin())
@@ -290,6 +339,54 @@ fn export_anonymizes_and_replays() {
         !readme.contains("san-lab-node-01"),
         "the README leaks the host"
     );
+    assert_eq!(run_cli(&["run", out.to_str().unwrap()]), 0);
+}
+
+#[test]
+fn export_rewrites_map_aliases() {
+    let temp = test_dir("export-alias");
+    let storage = parse_storage_cfg(
+        &std::fs::read_to_string(
+            workspace_root()
+                .join("tests")
+                .join("fixtures")
+                .join("iscsi-lab-storage.cfg"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let run = workspace_root()
+        .join("test-data")
+        .join("captures")
+        .join("iscsi-lab-2026-12-07")
+        .join("20261207T184923Z-all-paths-kill-off");
+    let records =
+        recording_from_capture(&run, &storage, header().options).expect("the capture converts");
+
+    // The site chose a customer-naming alias for the map `mpatha`: every
+    // record that references the map (the raw Maps reply, the config record,
+    // the discovery, the actions and their `map_`/`config_` issue keys)
+    // carries the alias, and the export must replace it everywhere so no
+    // site-chosen name is published.
+    const ALIAS: &str = "db_customerX_lun3";
+    let record_dir = temp.join("rec");
+    write_renamed_tree(&record_dir, &records, "mpatha", ALIAS);
+    let out = temp.join("out");
+    assert_eq!(
+        run_cli(&[
+            "export",
+            record_dir.to_str().unwrap(),
+            out.to_str().unwrap()
+        ]),
+        0
+    );
+
+    // The alias is absent from every written byte ...
+    let written = String::from_utf8(all_written_bytes(&out)).expect("the export is UTF-8");
+    assert!(!written.contains(ALIAS), "the alias leaked into the export");
+    // ... and the exported tree replays with its own recorded decisions: the
+    // issue keys and messages were rewritten consistently, so the regenerated
+    // actions match the recorded ones.
     assert_eq!(run_cli(&["run", out.to_str().unwrap()]), 0);
 }
 
