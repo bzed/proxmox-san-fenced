@@ -26,7 +26,8 @@
 //! `"kind"` field. Every segment opens with the header record (`kind:
 //! "header"`, `seq: 0`) as its first line; the segments live in
 //! `<dir>/rolling/` while healthy and move into `<dir>/incident-<wall>/`
-//! when a critical issue starts an incident (see [`FileRecorder`]).
+//! when a map loses all paths, multipathd stops answering, a critical issue
+//! is set or the daemon escalates (an incident, see [`FileRecorder`]).
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!

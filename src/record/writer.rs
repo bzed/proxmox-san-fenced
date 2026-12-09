@@ -19,11 +19,13 @@
 //! segment opens with a synchronous header record (`seq` 0) and rotates at
 //! [`Limits::segment_bytes`] or [`Limits::segment_age_ms`]. On rotation the
 //! rolling history is pruned to [`Limits::keep_ms`] (a segment goes when its
-//! successor started before the window began). The first critical map or
-//! `multipathd` issue seen in the recorded actions starts an incident: the
-//! rolling history moves into `<dir>/incident-<wall>/rolling/`, writing
-//! continues there, and the incident ends after [`Limits::quiet_ms`] without
-//! any issue. Metadata events ([`RecorderEvent`]) ride the next data
+//! successor started before the window began). An incident starts when a
+//! recorded `show maps json` reply shows a map without a usable path, when
+//! multipathd does not answer, on a critical map or `multipathd` issue, or
+//! on an escalation: the rolling history moves into
+//! `<dir>/incident-<wall>/rolling/`, writing continues there, and the
+//! incident ends once every map is healthy, every issue is clear and
+//! [`Limits::quiet_ms`] has passed since. Metadata events ([`RecorderEvent`]) ride the next data
 //! record's `seq`; on channel close the leftovers get writer-consumed
 //! `seq`s.
 //!
@@ -360,6 +362,9 @@ struct WriterState {
     issues: BTreeSet<String>,
     /// True while an incident is running.
     in_incident: bool,
+    /// True while the last `show maps json` reply showed a map without a
+    /// usable path, or multipathd did not answer.
+    maps_unhealthy: bool,
     /// The `t_ms` of the last `ClearIssue` record, for the quiet window.
     last_clear_ms: Option<u64>,
     /// True while the size cap has stopped recording.
@@ -395,6 +400,7 @@ impl WriterState {
             pending: VecDeque::new(),
             issues: BTreeSet::new(),
             in_incident: false,
+            maps_unhealthy: false,
             last_clear_ms: None,
             stopped: false,
             error_reported: false,
@@ -495,10 +501,30 @@ impl WriterState {
         }
     }
 
-    /// Updates the incident state from the record: a critical map or
-    /// `multipathd` issue starts an incident, a clear of the last issue ends
-    /// it after the quiet window.
+    /// Updates the incident state from the record: a maps reply with a dead
+    /// map (or multipathd not answering), a critical map or `multipathd`
+    /// issue, or an escalation starts an incident; it ends after the quiet
+    /// window once every map is healthy and every issue is clear.
     fn note_record(&mut self, record: &Record) {
+        if let RecordBody::Maps { raw } = &record.body {
+            // The spec's rule: any map leaving Healthy (or multipathd not
+            // answering) starts an incident; the core sets its CRITICAL map
+            // issue only once the VMs are killed.
+            let unhealthy = match raw {
+                Ok(text) => match crate::fencing::parse_multipathd_response(text) {
+                    Some(maps) => maps.iter().any(|map| crate::fencing::assess(map).dead),
+                    None => true,
+                },
+                Err(_) => true,
+            };
+            if unhealthy && !self.in_incident {
+                self.begin_incident(record);
+            }
+            if self.maps_unhealthy && !unhealthy && self.in_incident {
+                self.last_clear_ms = Some(record.t_ms);
+            }
+            self.maps_unhealthy = unhealthy;
+        }
         if let RecordBody::Action { action, .. } = &record.body {
             match action {
                 Action::SetIssue { key, level, .. } => {
@@ -515,20 +541,28 @@ impl WriterState {
                         self.last_clear_ms = Some(record.t_ms);
                     }
                 }
+                Action::Escalate(_) => {
+                    // The SysRq reset follows: the history must survive the
+                    // reboot as an incident. Without a dead map or an issue
+                    // (test mode) it ends after the quiet window.
+                    if !self.in_incident {
+                        self.begin_incident(record);
+                        self.last_clear_ms = Some(record.t_ms);
+                    }
+                }
                 Action::Kill { .. }
                 | Action::CheckLiveness { .. }
                 | Action::RunDiscovery
-                | Action::Escalate(_)
                 | Action::Log { .. } => {}
             }
         }
         self.check_incident_end(record);
     }
 
-    /// Ends the incident once every tracked issue is clear and the quiet
-    /// window has passed; the target switches back to the rolling directory.
+    /// Ends the incident once every map is healthy, every tracked issue is
+    /// clear and the quiet window has passed; the target switches back to the rolling directory.
     fn check_incident_end(&mut self, record: &Record) {
-        if !self.in_incident || !self.issues.is_empty() {
+        if !self.in_incident || !self.issues.is_empty() || self.maps_unhealthy {
             return;
         }
         let Some(last_clear_ms) = self.last_clear_ms else {
@@ -1256,6 +1290,93 @@ mod tests {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("incident-")));
+    }
+
+    /// A `show maps json` reply with one map whose only path is `path_state`.
+    fn maps_reply(path_state: &str) -> Result<String, String> {
+        Ok(format!(
+            r#"{{"major_version":0,"minor_version":1,"maps":[{{"name":"mpatha","uuid":"mpath-1","path_groups":[{{"dm_st":"active","paths":[{{"dm_st":"{path_state}"}}]}}]}}]}}"#
+        ))
+    }
+
+    /// A recorder with a fake clock and a 5 s quiet window.
+    fn incident_recorder(name: &str) -> (Arc<AtomicU64>, PathBuf, FileRecorder) {
+        let (clock, limits_clock) = fake_clock(BASE_MS);
+        let limits = Limits {
+            segment_bytes: 1_000_000,
+            segment_age_ms: 3_600_000,
+            keep_ms: 100_000_000,
+            quiet_ms: 5_000,
+            retry_after_ms: 1_000,
+            clock: limits_clock,
+        };
+        let dir = test_dir(name);
+        let recorder =
+            FileRecorder::start_impl(&dir, u64::MAX, header(), None, limits, None).unwrap();
+        (clock, dir, recorder)
+    }
+
+    #[test]
+    fn dead_map_reply_starts_incident_until_healthy_and_quiet() {
+        // The spec's rule: an incident starts when any map leaves Healthy,
+        // long before the core sets a CRITICAL issue (only after a kill).
+        let (clock, dir, recorder) = incident_recorder("record-dead-map");
+        recorder.maps_raw(1_000, &maps_reply("active"));
+        recorder.flush_before_escalation(Duration::from_secs(10));
+        assert!(
+            list_incidents(&dir).is_empty(),
+            "a healthy reply is no incident"
+        );
+
+        clock.fetch_add(1_000, Ordering::Relaxed);
+        recorder.maps_raw(2_000, &maps_reply("failed"));
+        recorder.flush_before_escalation(Duration::from_secs(10));
+        assert_eq!(
+            list_incidents(&dir).len(),
+            1,
+            "a dead map starts an incident"
+        );
+
+        // Healthy again: the incident lasts for the quiet window.
+        clock.fetch_add(1_000, Ordering::Relaxed);
+        recorder.maps_raw(3_000, &maps_reply("active"));
+        recorder.maps_raw(7_999, &maps_reply("active"));
+        recorder.flush_before_escalation(Duration::from_secs(10));
+        assert_eq!(data_seqs(&incident_rolling(&dir)), vec![1, 2, 3, 4]);
+
+        recorder.maps_raw(8_000, &maps_reply("active"));
+        recorder.maps_raw(9_000, &maps_reply("active"));
+        recorder.flush_before_escalation(Duration::from_secs(10));
+        assert_eq!(
+            data_seqs(&dir.join("rolling")),
+            vec![5, 6],
+            "the incident must end after the quiet window"
+        );
+    }
+
+    #[test]
+    fn unreachable_multipathd_starts_incident() {
+        let (_clock, dir, recorder) = incident_recorder("record-mpathd-down");
+        recorder.maps_raw(1_000, &Err("connection refused".to_string()));
+        recorder.flush_before_escalation(Duration::from_secs(10));
+        assert_eq!(list_incidents(&dir).len(), 1);
+    }
+
+    #[test]
+    fn escalation_starts_incident() {
+        // A `queue` map escalates without a CRITICAL map issue; the reset
+        // follows, so the history must be kept as an incident.
+        let (_clock, dir, recorder) = incident_recorder("record-escalation");
+        recorder.actions(
+            1_000,
+            &[Action::Escalate(
+                crate::fencing::EscalationReason::QueuesForever {
+                    map: "mpatha".to_string(),
+                },
+            )],
+        );
+        recorder.flush_before_escalation(Duration::from_secs(10));
+        assert_eq!(list_incidents(&dir).len(), 1);
     }
 
     #[test]
