@@ -8,10 +8,11 @@ pve-san-fenced (0.4.0) unstable; urgency=medium
     QEMU start time
   * Discovery resolves each VM's disks through the PVE storage
     configuration (storage.cfg / the API's storage list) instead of
-    the old lsblk/VG-name heuristics; only thick LVM disks on multipath
-    are protected, LVM-thin, raw /dev/mapper and /dev/disk/by-id disks and
-    dir storages on multipath are reported as unprotected (ZFS pools on
-    multipath cannot be detected yet)
+    the old lsblk/VG-name heuristics; pve-san-capture records the
+    storage configuration as a new baseline source; only thick LVM
+    disks on multipath are protected, LVM-thin, raw /dev/mapper and
+    /dev/disk/by-id disks and dir storages on multipath are reported
+    as unprotected (ZFS pools on multipath cannot be detected yet)
   * The daemon polls the QEMU PID directory: a VM appearing or changing
     triggers an immediate discovery re-run; failed discovery keeps the
     last successful result and retries with exponential backoff
@@ -19,6 +20,19 @@ pve-san-fenced (0.4.0) unstable; urgency=medium
     --qemu-pid-dir, --proc-root, --sys-root with the matching
     PVE_SAN_KILL_MARGIN, PVE_SAN_KILL_TIMEOUT, PVE_SAN_QEMU_PID_DIR,
     PVE_SAN_PROC_ROOT and PVE_SAN_SYS_ROOT environment variables
+  * Recorder: --record-dir / PVE_SAN_RECORD_DIR records every poll's
+    inputs (the raw multipathd replies, the discovery and PID-directory
+    results) and every decision as JSON Lines (format version 1), with
+    a bounded rolling history, incident directories and a
+    --record-max-mb / PVE_SAN_RECORD_MAX_MB size cap; recording is off
+    when the option is unset, never delays a fence and reports its
+    state and last error in the status file
+  * New tool pve-san-replay: replays a recording through the decision
+    core (run), exports an anonymized copy for test-data/ (export) and
+    converts pve-san-capture runs into the same record format
+    (from-capture)
+  * Move the capture tool's anonymizer into the new libsan-anonymize
+    library, shared by pve-san-capture and pve-san-replay
   * Removed: --target-wwids, --debug and the old node-wide fencer
     (Fencer, discover_in_use_mpaths, is_map_dead, check_maps_config);
     multipath config policy findings (no_path_retry "queue",

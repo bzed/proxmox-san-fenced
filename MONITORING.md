@@ -13,14 +13,16 @@ You can query this status and receive Nagios-compatible exit codes and health de
 pve-san-fenced --status
 ```
 
+While recording is active, the status line also carries the recording directory and the recorder's last error: `OK - Daemon is running normally (poll_interval=5s) (recording=/var/lib/pve-san-fenced/recordings)`. A write error adds `recorder_error=<message>` inside the same group.
+
 ### Exit Code Mapping
 The status check exits with one of the following standard Nagios/Icinga codes:
 
 | Exit Code | Status | Description |
 |---|---|---|
 | **0** | **OK** | The daemon is running normally and all monitored storage paths are healthy. |
-| **1** | **WARNING** | Non-critical conditions. The fencer continues monitoring, but attention is required (e.g. transient storage failures or config issues). |
-| **2** | **CRITICAL** | Critical health issues. The reboot/fencing sequence has been triggered, a startup configuration validation failed, or `multipathd` is broken (unresponsive or returning unparseable responses, which pauses fencing evaluation). |
+| **1** | **WARNING** | Non-critical conditions need attention (e.g. a dead map without protected VMs, unprotected VM disks, multipath config findings, discovery failures, or a recording error). |
+| **2** | **CRITICAL** | Critical health issues. A monitored map is dead (its VMs were killed and the SysRq escalation may have run), `multipathd` is unreachable (fencing evaluation paused), the multipath config queues I/O forever, or a startup configuration validation failed. |
 | **3** | **UNKNOWN** | Status file is missing, empty, badly formatted, or outdated (indicating the daemon has crashed or hung). |
 
 ---
@@ -55,35 +57,27 @@ The status check exits with one of the following standard Nagios/Icinga codes:
 
 ---
 
-### 3. WARNING - Active LUN data is stale (older than 2x discovery interval)
-* **Meaning**: The fencer has not successfully updated its list of VM-attached SAN LUNs. To avoid false-positive fencing reboots on outdated information, the fencer skips storage state evaluations while this condition is present.
+### 3. WARNING - Discovery failed: <error>
+* **Meaning**: The daemon could not refresh the list of protected VMs and the maps they use. The last successful discovery keeps being used for the fencing decisions; the daemon retries with the normal discovery interval and slows down with exponential backoff after `PVE_SAN_DISCOVERY_MAX_RETRIES` consecutive failures (the issue then changes to `Discovery backing off for N seconds`).
 * **Possible Reasons**:
-  * The VM/storage discovery thread is encountering errors querying the Proxmox VE API/config.
-  * The cluster configuration filesystem (`/etc/pve`) is locked or slow.
-  * `pvesh` commands are timing out due to cluster communication lags.
-  * `multipathd` is unresponsive or slow when queried for mapping information (`show maps json`).
+  * The Proxmox VE cluster API (`pvesh`) is unreachable, locked or slow.
+  * The VM or storage configuration files under `/etc/pve` are unreadable.
+  * A storage configuration the discovery needs is missing.
 * **Solutions**:
-  1. Check the daemon log for VM discovery errors:
+  1. Check the daemon log for the discovery error:
      ```bash
-     journalctl -u pve-san-fenced | grep "Error discovering active multipath"
+     journalctl -u pve-san-fenced | grep -i discovery
      ```
-  2. Verify that local Proxmox VE configurations are readable:
-     ```bash
-     ls -la /etc/pve/local/qemu-server/
-     ```
-  3. Verify that the Proxmox VE cluster API is responsive:
+  2. Verify that the Proxmox VE cluster API is responsive:
      ```bash
      pvesh get /nodes/localhost/qemu --output-format json
      ```
-  4. Verify that `multipathd` is responsive to socket queries:
-     ```bash
-     multipathd show maps json
-     ```
+  3. The issue clears automatically once a discovery run succeeds.
 
 ---
 
-### 4. WARNING - Consecutive storage failure: X/Y
-* **Meaning**: One or more SAN storage paths in use by running VMs have failed.
+### 4. WARNING - map <name> dead, no protected VMs
+* **Meaning**: A monitored multipath map lost all its paths, but no running VM uses it (or none of its VMs could be resolved to a running process), so no kill and no escalation happens. The daemon re-checks the map every poll; the warning clears when the map reports an active path again or a discovery resolves a protected VM on it (then the kill/escalation fires).
 * **Possible Reasons**:
   * Storage controller (Fibre Channel/iSCSI target) port flap or offline event.
   * Fiber optic cable or switch port failures.
@@ -101,30 +95,26 @@ The status check exits with one of the following standard Nagios/Icinga codes:
 
 ---
 
-### 5. WARNING - Multipath configuration recommendation warnings: ...
-* **Meaning**: The daemon successfully queried `multipathd` but detected configuration parameters that do not align with optimal fencing recommendations for actively used maps.
+### 5. WARNING / CRITICAL - map <name>: <findings>
+* **Meaning**: The daemon read the merged `multipathd` config and found settings that do not match the fencing recommendations for an actively used map. The findings are advisory: the fencing action itself comes from the runtime state. A CRITICAL level means the map queues I/O forever (`queues forever, node reset on failure`): no kill can succeed on it, so the fencing action is the SysRq reset after the debounce.
 * **Possible Reasons**:
-  * `no_path_retry` is set to `fail` or an insufficient numeric value (or `0`). If set to `fail`, paths fail immediately on transient drops rather than queueing. If set to `queue`, it queues infinitely, which can cause unkillable D-state deadlocks. It must be set to a safe high numeric value that provides enough queueing time (e.g. `12` with a `5`s polling interval) to let the fencing daemon reboot the host.
-  * `dev_loss_tmo` is not set to `infinity` or a sufficiently high numeric value. If set to a low numeric value, paths are removed from the system during sustained drops, which can prevent the fencer from detecting the dead LUNs and executing panic/reboots before the device disappears. A safe numeric value must be at least `(max_failures * poll_interval) + 60` seconds, and it must be strictly greater than the `no_path_retry` total queue time.
+  * `no_path_retry fail` or `0`: the VMs get I/O errors before they are killed.
+  * `no_path_retry queue` configured but not active yet (the runtime shows a different state, the config was not reloaded).
+  * `dev_loss_tmo infinity` or above 600 s on a non-iSCSI map: the path devices are not removed in time. (iSCSI maps are exempt: `multipathd` ignores `dev_loss_tmo` there.)
+  * `fast_io_fail_tmo` not a low numeric value, or not lower than a numeric `dev_loss_tmo`.
+  * `queue_without_daemon yes`: the kernel queues I/O forever if `multipathd` dies.
 * **Solutions**:
-  1. Edit `/etc/multipath.conf` and update the defaults or device-specific configuration:
-     ```text
-     defaults {
-         no_path_retry 12
-         dev_loss_tmo "infinity"
-     }
-     ```
-     *(Note: Alternatively, `dev_loss_tmo` can be set to a safe high numeric value as described above).*
+  1. Edit `/etc/multipath.conf` and update the `defaults` or `devices` section as described in the README's "Recommended Multipath Configuration".
   2. Reload `multipathd` to apply:
      ```bash
      systemctl reload multipathd
      ```
-  3. The warning will clear automatically on the next daemon polling cycle once the settings are corrected in `multipathd`.
+  3. The issue clears automatically once the settings are corrected in `multipathd`.
 
 ---
 
-### 6. CRITICAL - Failed to query or parse multipathd response (fencing evaluation paused)
-* **Meaning**: The daemon cannot talk to `multipathd` (connection refused/timeout) or cannot parse its response (invalid JSON, binary garbage, unsupported schema). Fencing evaluation is paused while this condition persists, because decisions must never be based on broken multipathd data. Storage path states are unknown at this time.
+### 6. CRITICAL - multipathd unreachable (fencing evaluation paused)
+* **Meaning**: The daemon cannot talk to `multipathd` (connection refused/timeout) or cannot parse its response (invalid JSON, binary garbage, unsupported schema). No new fencing decisions are made from the map data while this condition persists, because decisions must never be based on broken multipathd data. Storage path states are unknown at this time. (Maps that were already Failing when `multipathd` stopped answering still reach their config-based kill deadline: the kill and the liveness checks do not need `multipathd`.)
 * **Possible Reasons**:
   * `multipathd` is stopped, hung, or restarting.
   * The multipathd socket is unreachable or another daemon is listening.
@@ -143,24 +133,27 @@ The status check exits with one of the following standard Nagios/Icinga codes:
 
 ---
 
-### 7. CRITICAL - Rebooting node because monitored multipath maps in use by running VMs have failed
-* **Meaning**: A total storage loss has occurred on a SAN LUN that is currently mapped to one or more running virtual machines. The fencer has initiated the SysRq panic/reboot sequence to prevent VM disk corruption.
+### 7. CRITICAL - map <name> dead, VMs <ids> killed
+* **Meaning**: A monitored multipath map lost all its paths and the daemon fenced the affected VMs: the QEMU processes of the protected VMs on that map (and any member of a spanned group) were SIGKILLed, guarded by the process start time against PID reuse. The daemon verifies every killed process is gone; if one stays alive (or a zombie) after the kill timeout, or the map queues I/O forever, the fencing escalates to the SysRq reset. The status stays CRITICAL until the map reports an active path again.
 * **Possible Reasons**:
   * Total connection loss to the storage array (e.g. host-bus adapter failure, storage target failure, or SAN fabric disruption).
 * **Solutions**:
-  1. If the node has rebooted, inspect the logs prior to the reboot to identify the failing LUNs.
-  2. Resolve the underlying hardware/network connectivity issue before starting the cluster node.
+  1. Inspect the daemon log to identify the failing map and the killed VMs:
+     ```bash
+     journalctl -u pve-san-fenced
+     ```
+  2. Resolve the underlying hardware/network connectivity issue; Proxmox VE then restarts the killed VMs on healthy storage (HA-managed VMs via the HA manager).
 
 ---
 
 ## General Debugging & Diagnostics
 
 ### Run in Debug/Verbose Mode
-To output detailed discovery logs and state evaluations, set the log level using `PVE_SAN_DEBUG=true` or `RUST_LOG=debug`:
+To output detailed discovery logs and state evaluations, set the log level with `RUST_LOG=debug`:
 
 ```bash
 # Run manually to inspect output
-PVE_SAN_DEBUG=true pve-san-fenced --node-name $(hostname)
+RUST_LOG=debug pve-san-fenced --node-name $(hostname)
 ```
 
 ### Inspect the Status File Directly

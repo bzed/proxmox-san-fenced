@@ -47,7 +47,7 @@
 # Maximum size in bytes of a multipathd JSON response
 # PVE_SAN_MAX_RESPONSE_SIZE=33554432
 
-# Name of the local Proxmox VE node (required)
+# Name of the local Proxmox VE node (default: the system hostname)
 # PVE_SAN_NODE_NAME=pve01
 
 # Directory holding the QEMU PID files of the node's VMs

@@ -7,15 +7,15 @@
 [![codecov](https://codecov.io/gh/bzed/proxmox-san-fenced/branch/main/graph/badge.svg)](https://codecov.io/gh/bzed/proxmox-san-fenced)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-A SAN fencing daemon for Proxmox VE (PVE) designed to prevent split-brain scenarios and storage corruption when a hypervisor node loses all connectivity to active SAN/Fibre Channel (FC) multipath devices.
+A SAN fencing daemon for Proxmox VE (PVE) that fences at the smallest possible scope: when the multipath device a running VM's disk lives on loses all paths, the daemon SIGKILLs exactly that VM's QEMU processes, and only escalates to a node-wide SysRq reset when the kill could not be verified. This prevents split-brain scenarios and storage corruption without taking down the VMs on healthy storage.
 
 ## Project Structure
 
 The project consists of the following components:
 
-- **`pve-san-fenced` (Daemon)**: The main background service that continuously monitors multipath maps in use by running VMs on the Proxmox VE node. If persistent, complete storage loss is detected, it triggers a hardware fence using the Linux SysRq trigger (`/proc/sysrq-trigger`).
+- **`pve-san-fenced` (Daemon)**: The main background service that continuously monitors multipath maps in use by running VMs on the Proxmox VE node. When a map's paths stay down, it SIGKILLs the QEMU processes of exactly the VMs whose disks live on that map, verifies that they are gone, and only escalates to the Linux SysRq reset (`/proc/sysrq-trigger`) when the kill could not be verified or the map queues I/O forever.
 - **`libmultipath` (Library)**: A Rust library that communicates with `multipathd` via its abstract namespace Unix socket using the protocol defined by `libmpathcmd`.
-- **`libpve-san` (Library)**: A Rust library that queries Proxmox VE VM configurations (either directly from local files or via `pvesh`), resolves disk-to-device mapping using `/sys/block` sysfs traversal and the `lsblk` crate, and returns structured info.
+- **`libpve-san` (Library)**: A Rust library that queries Proxmox VE VM configurations (either directly from local files or via `pvesh`), resolves each VM's disks to multipath maps through the PVE storage configuration and `/sys/block` sysfs traversal, and returns structured info.
 - **`libsan-anonymize` (Library)**: A Rust library that replaces real SAN identifiers (WWIDs, WWNs, node/VM/storage/volume-group names, MACs, UUIDs, IPs, SCSI vendor/product/revision, tags) by placeholders in the style of `test-data/`, shared by the capture and replay tools.
 - **`pve-san-query` (Tool)**: A CLI tool to inspect the local Proxmox node's VM storage mappings in JSON format.
 - **`mpath-query` (Tool)**: A CLI tool that queries `multipathd` using commands like `show maps json` or `show config`.
@@ -28,37 +28,83 @@ The project consists of the following components:
 
 1. **Discovery Phase**: On startup and at configurable intervals (default: 60 seconds), `pve-san-fenced` queries running VMs using `libpve-san` and discovers which multipath maps are actively used. Multipath devices are identified through the `multipathd show maps json` output, so any naming scheme works: WWID names (`user_friendly_names no`), friendly `mpathN` names, and user aliases. When multipathd is unreachable, detection falls back to the `mpath-` device-mapper UUID prefix and finally to the legacy `mpath` name prefix. A loud warning is logged when running VMs exist but no multipath devices can be resolved, since the fencer would not protect anything in that state.
 2. **Monitoring Phase**: At regular intervals (default: 5 seconds), it queries `multipathd` for the path state of every multipath map and tracks the health of each map.
-3. **Fencing Mechanism**: When all paths of a map used by running VMs are down and multipathd stopped queueing I/O for it for the kill margin (default: 5 s), the daemon kills the affected VMs (SIGKILL to their QEMU processes). If a killed VM is still alive after the kill timeout (default: 30 s), the fencing escalates to the kernel SysRq reset (default sequence `s,b`: sync followed by reboot) written to `/proc/sysrq-trigger`.
+3. **Fencing Mechanism**: When all paths of a map used by protected VMs are down and multipathd stopped queueing I/O for it for the kill margin (default: 5 s), the daemon kills the affected VMs (SIGKILL to their QEMU processes, guarded by the process start time against PID reuse) and verifies that every killed process is gone. If a killed VM is still alive (or a zombie) after the kill timeout (default: 30 s), or the map queues I/O forever, the fencing escalates to the kernel SysRq reset (default sequence `s,b`: sync followed by reboot) written to `/proc/sysrq-trigger`. A dead map without protected VMs only raises a WARNING.
 4. **Status & Monitoring Reporting**: The daemon periodically aggregates its warning and error states (e.g. discovery failures, config recommendation warnings, path failures) into a Nagios-compatible status file (default: `/run/pve-san-fenced/status`).
+
+### Which VMs are protected
+
+Only VMs whose disks live on **thick LVM volume groups on top of multipath
+devices** are protected: a disk qualifies when its PVE storage has type
+`lvm`, and the device-mapper name derived from its `<storage>:<volume>` spec
+resolves through `/sys/block` to one or more multipath maps. A protected VM
+is killed when any map of any of its disks dies (or any member of a spanned
+group, one VG over several LUNs). Disks on other storage (local, NFS, ...)
+don't matter.
+
+Everything else is reported, never killed:
+
+- An LVM-thin storage on multipath: WARNING "VM X disk Y on LVM-thin
+  storage ... not protected". A thin pool cannot be shared, so PVE could not
+  restart the VM elsewhere anyway.
+- Any other use of a multipath device by a VM (a raw `/dev/mapper/...` or
+  `/dev/disk/by-id/...` disk, a directory storage on a filesystem on
+  multipath): WARNING "not protected".
+- A storage ID that is not found, or an `lvm` storage whose VG has no
+  multipath underneath: not a SAN disk, no issue.
+- ZFS pools on multipath cannot be resolved from sysfs or the proc mount
+  table, so disks on them are not reported either.
 
 ## Recommended Multipath Configuration
 
-For the fencing daemon to operate safely and reliably, `multipathd` must be configured with specific settings. Add or update the following recommendations in the `defaults` section of `/etc/multipath.conf`:
+For the fencing daemon to operate safely and reliably, `multipathd` must
+queue I/O for a bounded time when all paths are down and then fail it, so
+the killed QEMU processes can exit. The recommendation belongs in a
+`devices` entry for your array's vendor/product, not in `defaults`: a
+built-in hwtable entry beats `defaults` (the lab's `LIO-ORG` hwtable entry
+sets `no_path_retry 12`, and a `defaults` value would be silently
+overruled). Put per-array settings in the same `devices` entry or in
+`overrides`:
 
 ```text
 defaults {
-    # Keep queueing I/O when all paths are down, but eventually fail
-    # to avoid infinite D-state hangs. Must yield a total queue time
-    # (no_path_retry * polling_interval) strictly greater than the fencing time.
-    no_path_retry 12
-
-    # Prevent multipathd from removing block devices before fencing can occur.
-    # Must be strictly greater than the total queue time (no_path_retry * polling_interval).
-    # Safe values are "infinity" or any number >= (poll-interval * max-failures) + 60
-    dev_loss_tmo "infinity"
-
     # Fast detection configuration
     polling_interval 5
     fast_io_fail_tmo 5
 }
+devices {
+    device {
+        vendor  "<array vendor>"
+        product "<array product>"
+        no_path_retry 12    # queue 60s, then fail I/O
+        # dev_loss_tmo: leave at the hardware/kernel default, never "infinity"
+    }
+}
 ```
 
-- **`no_path_retry 12`**: Keeps I/O queued when all paths are lost for a calculated period (e.g., 12 retries * 5s interval = 60 seconds). This allows the fencing daemon time to safely monitor the path state and reboot the node (which defaults to 30s) *before* I/O fails. It is **highly recommended** to use a numeric value instead of `"queue"`. Using `"queue"` instructs the kernel to queue indefinitely, which can cause unkillable D-state process deadlocks if the node fails to reboot. If set to `fail`, I/O fails immediately, causing VM file systems to immediately crash or switch to read-only before fencing occurs.
-- **`dev_loss_tmo "infinity"`**: Prevents `multipathd` from deleting the device mapper mapping after a timeout. If the device was deleted prematurely, the VM could not recover even if paths are restored, and the daemon would lose its ability to track the device. While `"infinity"` is the safest default, numeric values are supported as long as they are strictly greater than the total queue time. The daemon requires `dev_loss_tmo` to be at least 60 seconds higher than the fencing threshold (`poll-interval * max-failures`).
-- **`polling_interval 5`**: Aligns multipath daemon's path checking interval with the fencing daemon's poll interval.
-- **`fast_io_fail_tmo 5`**: Promotes fast I/O failure detection.
+- **`polling_interval 5`**: Aligns multipathd's path checking interval with
+  the fencing daemon's poll interval.
+- **`fast_io_fail_tmo 5`**: Promotes fast I/O failure detection. It must be
+  a low numeric value and lower than a numeric `dev_loss_tmo`.
+- **`no_path_retry 12`**: Keeps I/O queued when all paths are lost for a
+  bounded period (12 retries × 5 s polling interval = 60 s), then fails it
+  so the killed QEMU processes can exit and PVE can restart the VMs
+  elsewhere. It is **highly recommended** to use a numeric value instead of
+  `"queue"`: `queue` instructs the kernel to queue indefinitely, which no
+  kill can survive — the daemon then escalates to the SysRq reset after the
+  debounce. `fail` or `0` is supported, but the VMs get I/O errors before
+  they are killed (WARNING).
+- **`dev_loss_tmo`**: Leave at the hardware/kernel default, never
+  `"infinity"`: on FC it prevents the path devices from being removed, and
+  the daemon warns about `infinity` or values above 600 s on non-iSCSI maps
+  (multipathd ignores `dev_loss_tmo` on iSCSI, where it is not checked).
+- **`queue_without_daemon`**: Do not set it to `yes`: the kernel would
+  queue I/O forever if multipathd dies (WARNING).
 
-The `pve-san-fenced` daemon automatically and continuously inspects these settings for actively used multipath devices and reports warnings in its status output if they do not match the recommended values.
+The `pve-san-fenced` daemon automatically and continuously inspects these
+settings for actively used multipath devices and reports the findings per
+map (`map <name>: ...`) in its status output while they do not match the
+recommendations.
+
 ## Installation & Configuration
 
 ### Debian Package Build
@@ -118,8 +164,8 @@ pve-san-fenced --status [--status-file /run/pve-san-fenced/status]
 
 The status query exits with the corresponding Nagios-compliant exit codes:
 - `0` (OK): The daemon is running normally and all monitored maps are healthy.
-- `1` (WARNING): Non-critical warnings detected (e.g. transient query/discovery failures, config recommendation warnings, or partial path failure states).
-- `2` (CRITICAL): Non-transient FC storage failure, fencing decision reached, or reboot execution failed.
+- `1` (WARNING): Non-critical conditions need attention (e.g. a dead map without protected VMs, unprotected VM disks, multipath config findings, discovery failures, or a recording error).
+- `2` (CRITICAL): A monitored map is dead (its VMs were killed and the SysRq escalation may have run), `multipathd` is unreachable (fencing evaluation paused), or the multipath config queues I/O forever.
 - `3` (UNKNOWN): Status file missing, unreadable, or invalid.
 
 ## Capturing test data
