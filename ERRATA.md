@@ -114,3 +114,14 @@ a `storage.json` and points `PVE_SAN_STORAGE_JSON` at it), as do
 `query_reports_unprotected_reason`; the parser tests
 `lvm_without_vgname_is_an_error` and `unknown_type_is_other` test the parsers
 with inline configurations.
+
+## Fencing recordings
+
+- The recordings of 2026-12-09 (`test-data/recordings/iscsi-lab-2026-12-09/`)
+  were exported before `libsan-anonymize` stopped replacing a learned value
+  inside a longer dotted number. The LIO target's SCSI revision `4.0` was
+  therefore also replaced inside the header's `daemon_version` `0.4.0`, which
+  reads `0.REV01` there. Replay does not compare the daemon version, so the
+  tests (`tests/recording_replay_test.rs`) are not affected; new exports keep
+  the version intact (covered by
+  `dotted_value_is_not_replaced_inside_a_longer_dotted_number`).
