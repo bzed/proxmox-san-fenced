@@ -1457,11 +1457,15 @@ mod tests {
         recorder.flush_before_escalation(Duration::from_secs(10));
         assert_eq!(data_seqs(&dir), vec![1]);
 
-        // Make the rolling directory read-only: the next rotation's open
-        // fails, the failure is reported and the record is lost.
-        std::fs::set_permissions(dir.join("rolling"), std::fs::Permissions::from_mode(0o500))
-            .unwrap();
+        // Block the next segment's path with a directory: the rotation's
+        // open fails (also as root, which a read-only directory would not
+        // stop), the failure is reported and the record is lost.
         clock.fetch_add(1_000, Ordering::Relaxed);
+        let blocker = dir.join("rolling").join(format!(
+            "segment-{}.jsonl",
+            wall_rfc3339_ms(clock.load(Ordering::Relaxed))
+        ));
+        std::fs::create_dir(&blocker).unwrap();
         recorder.observation(2_000, &Observation::DiscoveryDone);
         recorder.flush_before_escalation(Duration::from_secs(10));
         assert_eq!(
@@ -1478,10 +1482,9 @@ mod tests {
             "the failed open must be reported to the status tracker"
         );
 
-        // Make it writable again and let the backoff expire: the next record
-        // is written and the error report is cleared.
-        std::fs::set_permissions(dir.join("rolling"), std::fs::Permissions::from_mode(0o700))
-            .unwrap();
+        // Clear the path and let the backoff expire: the next record is
+        // written to a new segment and the error report is cleared.
+        std::fs::remove_dir(&blocker).unwrap();
         clock.fetch_add(1_000, Ordering::Relaxed);
         recorder.observation(3_000, &Observation::DiscoveryDone);
         recorder.flush_before_escalation(Duration::from_secs(10));
