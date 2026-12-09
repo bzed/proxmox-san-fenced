@@ -20,15 +20,20 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Helper to dynamically find workspace binaries whether running via `cargo test` (target/debug)
-/// or `cargo llvm-cov` (target/llvm-cov-target/debug)
+/// The path of the workspace binary `name` (built by `cargo build
+/// --workspace` or `cargo test --workspace`).
+///
+/// The binaries live in the profile directory (`target/debug`); the test
+/// executable sits below it, in `deps/` with the classic Cargo layout or in
+/// `build/<package>/<hash>/out/` with the newer build-dir layout, so the
+/// nearest ancestor directory that holds `name` is used.
 fn get_bin_path(name: &str) -> std::path::PathBuf {
-    let mut path = std::env::current_exe().expect("Failed to get current executable path");
-    path.pop(); // remove test binary name
-    if path.ends_with("deps") {
-        path.pop();
-    }
-    path.join(name)
+    let exe = std::env::current_exe().expect("Failed to get current executable path");
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{name} not found above {}", exe.display()))
 }
 
 /// Helper to get the workspace root directory
