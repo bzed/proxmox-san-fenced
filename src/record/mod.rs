@@ -40,9 +40,12 @@
 //! along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 mod format;
+mod incident;
 mod replay;
 mod retention;
+mod segment;
 mod writer;
+mod writer_thread;
 
 pub use format::{wall_now_rfc3339, Header, Record, RecordBody, RecorderEvent, FORMAT_VERSION};
 pub use replay::{read_recording, recording_from_capture, replay, Difference, ReplayResult};
