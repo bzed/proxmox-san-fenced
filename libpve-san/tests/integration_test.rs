@@ -259,10 +259,11 @@ struct DiscoveryFixture {
 /// Creates an isolated fixture for the discovery tests: a pvesh data
 /// directory with the storage-lab fixture as its storage configuration, a
 /// generated sysfs root, a generated proc root and a generated device root.
+/// The fixture lives in the system temporary directory (never below the
+/// workspace or `$HOME`), named per test and process.
 fn discovery_fixture(name: &str) -> DiscoveryFixture {
-    let root = workspace_root()
-        .join("target")
-        .join(format!("discovery-{name}"));
+    let root =
+        std::env::temp_dir().join(format!("pve-san-discovery-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("pvesh/get_nodes/config")).unwrap();
     std::fs::create_dir_all(root.join("sys/block")).unwrap();
@@ -786,7 +787,8 @@ fn test_wwid_named_map_detection() {
     let _lock = ENV_LOCK.lock().unwrap();
     let pvesh_mock = pvesh_mock_path();
 
-    let mock_root = workspace_root().join("target/mock-sys-wwid-test");
+    let mock_root =
+        std::env::temp_dir().join(format!("pve-san-mock-sys-wwid-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&mock_root);
     let wwid = "36001405a415ff6800000000000000100";
 
