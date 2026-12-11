@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2029
-# Shared helpers of the iSCSI multipath lab scripts. Sourced, never executed.
+# Shared helpers of the iSCSI/FCoE multipath lab scripts. Sourced, never executed.
 #
 # Loads the instance configuration ($LAB_CONF, default lab.conf next to this
 # file), validates it, derives addresses and MACs and provides helpers for
@@ -23,6 +23,15 @@ source "$LAB_CONF"
 [[ -n ${PREFIX:-} ]] || die "PREFIX must not be empty"
 [[ $PREFIX =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "PREFIX '$PREFIX' must match [a-z0-9][a-z0-9-]*"
 [[ $MAC_INSTANCE =~ ^[0-9a-f]{2}$ ]] || die "MAC_INSTANCE '$MAC_INSTANCE' must be two hex digits"
+case $SAN_TRANSPORT in
+iscsi) ;;
+fcoe) SAN_MTU=${SAN_MTU:-9000} ;;
+*) die "SAN_TRANSPORT '$SAN_TRANSPORT' must be iscsi or fcoe" ;;
+esac
+[[ -z $SAN_MTU || $SAN_MTU =~ ^[0-9]{4}$ ]] || die "SAN_MTU '$SAN_MTU' must be empty or a number"
+if [[ $SAN_TRANSPORT == fcoe ]]; then
+    ((SAN_MTU >= 2500)) || die "SAN_MTU '$SAN_MTU' is too small for FCoE (needs >= 2500)"
+fi
 for _v in HOST_TARGET HOST_PVE; do
     [[ ${!_v} =~ ^[0-9]{2}$ ]] || die "$_v must be two decimal digits"
 done
@@ -50,6 +59,8 @@ PVE_MAC_MGMT=52:54:00:$MAC_INSTANCE:00:$HOST_PVE
 PVE_MAC_A=52:54:00:$MAC_INSTANCE:01:$HOST_PVE
 PVE_MAC_B=52:54:00:$MAC_INSTANCE:02:$HOST_PVE
 
+NET_MTU=
+
 SSH_DIR=$LAB_DIR/ssh
 SSH_KEY=$SSH_DIR/id_ed25519
 SEED_DIR=$LAB_DIR/seed
@@ -68,7 +79,7 @@ RENDER_VARS=(PREFIX TARGET_VM PVE_VM DOMAIN_TARGET DOMAIN_PVE
     TARGET_MAC_MGMT TARGET_MAC_A TARGET_MAC_B PVE_MAC_MGMT PVE_MAC_A PVE_MAC_B
     PVE_ROOT_PASSWORD SSH_PUBKEY
     HOST_TARGET HOST_PVE
-    NET_NAME NET_BRIDGE NET_SUBNET NET_FORWARD NET_MAC_TARGET NET_MAC_PVE)
+    NET_NAME NET_BRIDGE NET_SUBNET NET_FORWARD NET_MTU NET_MAC_TARGET NET_MAC_PVE)
 export "${RENDER_VARS[@]}"
 
 # ---- helpers ----------------------------------------------------------------
@@ -80,6 +91,13 @@ need_cmd() {
 }
 
 virsh_() { virsh -c "$LIBVIRT_URI" "$@"; }
+
+# net_mtu <net name>: configured MTU of a network (1500 when it has none).
+net_mtu() {
+    local m
+    m=$(virsh_ net-dumpxml "$1" | sed -n "s/.*<mtu size='\([0-9]*\)'.*/\1/p")
+    printf '%s\n' "${m:-1500}"
+}
 
 net_exists() { virsh_ net-info "$1" >/dev/null 2>&1; }
 dom_exists() { virsh_ dominfo "$1" >/dev/null 2>&1; }
@@ -122,17 +140,29 @@ ssh_node() {
     ssh "${SSH_OPTS[@]}" "root@$(node_ip "$node")" "$@"
 }
 
-# run_guest <target|pve> <script> [VAR=value...] : run a script from guest/ on
-# the VM with the given environment (the script is piped to bash -s).
+# run_guest <target|pve> <script[,script...]> [VAR=value...] : run scripts
+# from guest/ on the VM with the given environment. The scripts are piped to
+# one bash -s, in the given order, so later ones see the variables of earlier
+# ones (storage-setup.sh,storage-common.sh).
 run_guest() {
-    local node=$1 script=$2 kv
+    local node=$1 kv s
+    local files=() names=()
+    IFS=, read -ra names <<<"$2"
+    for s in "${names[@]}"; do
+        files+=("$LAB_SRC_DIR/guest/$s")
+    done
     shift 2
     local envs=()
     for kv in "$@"; do
         envs+=("$(printf '%q' "$kv")")
     done
-    ssh_node "$node" "env ${envs[*]} bash -s" <"$LAB_SRC_DIR/guest/$script"
+    ssh_node "$node" "env ${envs[*]} bash -s" < <(cat "${files[@]}")
 }
+
+# initiator_wwpn <a|b> : WWPN of the FCoE port the PVE node gets on a SAN NIC.
+# fcoe derives it from the NIC MAC: port name 20:00:<mac>, node name 10:00:<mac>
+# (verified on the lab VMs, see README).
+initiator_wwpn() { printf '20:00:%s\n' "$(mac_of pve "$1")"; }
 
 # forget_hostkey <target|pve> : drop a stale known_hosts entry after a rebuild.
 forget_hostkey() {

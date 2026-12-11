@@ -1,4 +1,4 @@
-# iSCSI dual-path lab
+# iSCSI / FCoE dual-path lab
 
 A reproducible libvirt lab that stands in for an FC SAN, to record
 `pve-san-capture` test data for the VM-level fencing work (see
@@ -10,6 +10,10 @@ QEMU process, from a real Proxmox VE node with real dm-multipath.
 
 Everything is scripted: `00-` to `60-` build the lab from nothing, a second
 independent instance can run next to the first one (different `PREFIX`).
+The SAN transport is iSCSI (default) or software FCoE in VN2VN mode, which
+gives the node real FC transport class sysfs (`fc_host`, `fc_remote_ports`);
+a built lab is switched between the two with `switch-transport.sh`, see
+[FCoE transport](#fcoe-transport).
 No script uses sudo; libvirt is used as a normal user.
 
 ## Topology
@@ -90,7 +94,7 @@ cd lab/iscsi-multipath
 ./10-networks.sh    # the three libvirt networks
 ./20-san-target.sh  # san-target VM, LIO target with the LUN
 ./30-pve-node.sh    # pve-node VM + Proxmox VE 9 install (15-30 min, reboots)
-./40-storage.sh     # iSCSI sessions, multipath, VG, PVE storage
+./40-storage.sh     # iSCSI sessions (SAN_TRANSPORT=fcoe: FCoE ports), multipath, VG, PVE storage
 ./50-test-vm.sh     # VM 100 with write load on the SAN storage
 ./60-tools.sh       # build + install pve-san-capture, mpath-query, pve-san-query
 ```
@@ -134,12 +138,14 @@ Check the result on the node: `./lssh pve 'multipathd show topology; iscsiadm -m
 The driver runs on the host: it brings all links up, installs the
 multipath variant (`cp /root/mpconf/<variant>.conf /etc/multipath.conf` plus
 `multipathd reconfigure`), waits for 2 active paths and a running VM 100,
-starts `pve-san-capture` on the node (plus a 1 s iSCSI session state log), cuts
+starts `pve-san-capture` on the node (plus a 1 s transport state log: iSCSI
+sessions, or with FCoE the `fc_host`/rport/sd states), cuts
 and restores paths at fixed times, waits for the capture to stop (SIGINT after
 a timeout), brings the links up again and fetches the capture directory to
 `<lab dir>/captures/<UTC stamp>-<scenario>/`, with `operator-actions.log`
-(host timestamps of every cut), `iscsi-sessions.log` and
-`iscsiadm-session-P3.txt` next to the pve-san-capture output. Check
+(host timestamps of every cut) and, depending on the transport the node uses
+(detected on the node), `iscsi-sessions.log` + `iscsiadm-session-P3.txt` or
+`fc-state.log` + `fc-sysfs.txt` next to the pve-san-capture output. Check
 `meta.json` (`leak_check`, `stop_reason`) before copying anything into
 `test-data/`; captures are anonymised, never run with `--raw`.
 
@@ -151,7 +157,8 @@ Recorded sets go to `test-data/captures/`, one directory per session with a
 "Required test data" items. `test-data/captures/iscsi-lab-2026-12-07/` is
 the first set, `iscsi-lab-2026-12-09/` holds scenarios 16-21.
 The files the driver adds (`operator-actions.log`, `iscsi-sessions.log`,
-`iscsiadm-session-P3.txt`, `capture-stdout.log`) are not anonymized; they only
+`iscsiadm-session-P3.txt`, `fc-state.log`, `fc-sysfs.txt`,
+`capture-stdout.log`) are not anonymized; they only
 contain lab names and addresses.
 
 ### Scenarios
@@ -185,7 +192,8 @@ Common capture options: `--interval 1 --slow-interval 5 --probe-timeout 30`.
 
 Scenarios 11-13 compare shorter device timeouts. They set `fast_io_fail_tmo 2`
 in the `devices` entry; multipathd applies it to iSCSI as the session
-`recovery_tmo`, and ignores `dev_loss_tmo` on iSCSI. They also set the iSCSI
+`recovery_tmo`, and ignores `dev_loss_tmo` on iSCSI (with FCoE both go to the
+FC remote ports, see below; the NOP-Out part is skipped there). They also set the iSCSI
 NOP-Out interval and timeout to 2 s on both node records and log the sessions
 in again, one at a time, because the timers only take effect on login. On exit
 the driver restores NOP-Out 5/5 (logging in again) and the default multipath
@@ -235,7 +243,8 @@ vendor on the target:
 ./set-lun-vendor.sh LIO-ORG    # revert
 ```
 
-The script does what the runbook describes: `qm stop`, `vgchange -an`,
+iSCSI transport only (it refuses to run while the node uses FCoE). The script
+does what the runbook describes: `qm stop`, `vgchange -an`,
 `iscsiadm -m node -u`, `multipath -f`; on the target delete LUN 0 (LIO refuses
 to change `wwn/vendor_id` while the LUN is exported), write
 `.../iblock_*/lun0/wwn/vendor_id`, recreate the LUN and the mapped LUN, save
@@ -257,31 +266,235 @@ the path never comes back without restarting the VM.
 
 ## Differences to a real FC SAN
 
+With the **iSCSI transport**:
+
 - No `fc_host` / `fc_remote_ports` in sysfs: the FC samples of
   `pve-san-capture` (`/sys/class/fc_remote_ports/rport-*/{dev_loss_tmo,
   fast_io_fail_tmo}`, required test data item 1) are empty. The iSCSI
   equivalents (`replacement_timeout`, noop timeouts, session state) are
   recorded by `iscsiadm -m session -P 3` and `iscsi-sessions.log`.
+  **The FCoE transport closes this gap.**
 - Timeouts: multipathd applies `fast_io_fail_tmo` to iSCSI as the session
   `recovery_tmo` (iscsid's `replacement_timeout` sets the same value) and
   ignores `dev_loss_tmo` on iSCSI. Together with the NOP-Out timers this
   decides when a path counts as failed (about 15 s with 5/5/5). The path
   devices are never removed (they stay `transport-offline`), so the maps and
-  their paths never vanish; only path states change.
+  their paths never vanish; only path states change. **With FCoE `dev_loss_tmo`
+  applies and the path devices are removed.**
 - **`vgs` stays blocked longer than on the production SAN.** With queueing
   active, `vgs` blocks until queueing ends or a path returns. The
   production FC installation runs with a low `dev_loss_tmo` and a low
-  `no_path_retry`: queueing ends after `no_path_retry × polling_interval`,
+  `no_path_retry`: queueing ends after `no_path_retry x polling_interval`,
   queued I/O fails, and `dev_loss_tmo` removes the path devices. So on a
-  default Proxmox VE installation `vgs` returns at some point. The lab
-  reproduces the queueing part, but not the device removal.
-- No PVE cluster and no HA: the HA journals and cluster data are empty or absent.
+  default Proxmox VE installation `vgs` returns at some point. The iSCSI lab
+  reproduces the queueing part, but not the device removal; the FCoE lab does
+  both.
 - Path devices are `sd*` behind iSCSI sessions; their order (sda/sdb) is not
   stable across boots.
 - The link state of the LIO ports is not visible to the initiator. A cut on
   the target side is noticed through NOP-Out timeouts. A cut on the
   initiator side drops the carrier, but in `all-paths-initiator-side` the
   paths were still marked failed only after 15.4 s, as with a target-side cut.
+
+Still different with **either transport**:
+
+- No PVE cluster and no HA: the HA journals and cluster data are empty or absent.
+- Everything is virtual: no real HBA firmware, no real FC speed, no `speed`
+  in `fc_host`, no `issue_lip`/LUN reset behaviour of a real array.
+
+With the **FCoE transport** the FC transport class is real (the same
+`scsi_transport_fc` code, sysfs and device-loss logic as with a Fibre Channel
+HBA), but it is not a fabric. What still differs, see
+[FCoE transport](#fcoe-transport) for details:
+
+- No FCF, no switch, no fabric login, no zoning, no name server, no RSCNs:
+  VN2VN is point-to-point per NIC pair (`port_type` "NPort (fabric via
+  point-to-point)", `port_id` derived from the MAC).
+- The HBA is software (`fcoe.ko` on a virtio NIC): link and loss detection
+  are those of Ethernet and the FIP VN2VN keep-alives (about 15-20 s for a
+  target-side cut), not of an FC link (a real FC port reports loss of
+  signal in milliseconds). An initiator-side cut is seen as carrier loss
+  (`Linkdown`) at once.
+- `dev_loss_tmo` is not the configured one but is raised by multipathd to
+  `no_path_retry x polling_interval + 6`.
+- Only one rport per path (no other VN2VN nodes); `speed` is `unknown`.
+
+## FCoE transport
+
+`SAN_TRANSPORT=fcoe` replaces the two iSCSI sessions by two software FCoE
+ports in **VN2VN** mode (point-to-point FCoE, no FCF/switch needed). The
+node then has real `fc_host` / `fc_remote_ports` sysfs, `fast_io_fail_tmo`
+and `dev_loss_tmo` act on the FC remote ports and path devices are removed
+when `dev_loss_tmo` expires. dm-multipath, LVM and the PVE storage are the
+same as with iSCSI (same LUN, same WWID, same VG `vg-san`).
+
+```text
+ san-target                                  pve-node
+ sana0 (MTU 9000) --- virbr-psana --- sana0   fcoe port host6 <-> rport-6:0-0
+ sanb0 (MTU 9000) --- virbr-psanb --- sanb0   fcoe port host7 <-> rport-7:0-0
+ LIO tcm_fc: one target per port,            sda + sdb -> mpatha -> vg-san
+ WWPN 20:00:<mac>, LUN0 = /dev/vdb,
+ ACL = 20:00:<mac of the node NIC>
+```
+
+### How it is built
+
+- `fcoe-utils` (1.0.34-6) and `fcoe.ko` (Debian 6.12 kernel on the target,
+  PVE kernel 7.0.14-32-pve on the node; both ship `fcoe`, `libfcoe`, `libfc`,
+  `tcm_fc` on the target) on both VMs. `/etc/fcoe/cfg-sana0` and `cfg-sanb0`
+  have `FCOE_ENABLE="yes"`, `DCB_REQUIRED="no"`, `AUTO_VLAN="no"`,
+  `MODE="vn2vn"`.
+- **VN2VN**: no FCF and no VLAN discovery. Every FCoE port beacons with FIP
+  VN2VN frames (ethertype 0x8914) on its Ethernet segment, the peers probe
+  and claim an FC-ID, log in to each other (PLOGI/PRLI, ethertype 0x8906) and
+  appear as `fc_remote_ports`. The two SAN networks are the two "fabrics"; they
+  are separate L2 segments, so each port only sees the target port of its own
+  network. The FC-ID is `0x00<last two MAC bytes>` (`0x000120`).
+- The WWPN is `20:00:` + the NIC MAC, the WWNN `10:00:` + the MAC (verified on
+  both VMs). So the initiator WWPNs for the target ACLs are known before the
+  node exists (`initiator_wwpn` in `lib.sh`), and `guest/storage-setup-fcoe.sh`
+  verifies them on the node.
+- Target (`guest/target-fcoe.sh`): one `/tcm_fc` target per port (named
+  `naa.<WWPN>`), LUN0 = the same `/backstores/block/lun0` the iSCSI target
+  exports, one ACL per initiator WWPN (the mapped LUN is created with the
+  ACL). The iSCSI target stays configured, both fabrics coexist.
+- Node (`guest/storage-setup-fcoe.sh`): waits for two `Online` rports with
+  the `FCP Target` role and two `sd` devices behind rports, then
+  `guest/storage-common.sh` (shared with iSCSI: `multipath.conf` variant,
+  multipath map, LVM, PVE storage).
+- **MTU 9000**: a full FC frame is 2148 bytes, `fcoe.ko` refuses NICs below
+  2158. The two SAN libvirt networks get `<mtu size='9000'/>` (the networks
+  template has the variable `NET_MTU`, `10-networks.sh` applies `SAN_MTU` to
+  existing networks, only while both VMs are shut off) and the SAN NICs of
+  both VMs MTU 9000 (`guest/san-mtu.sh`: a netplan overlay
+  `/etc/netplan/60-san-mtu.yaml` on the target, an `mtu` line in
+  `/etc/network/interfaces` on the node). The IPs stay on the SAN NICs
+  (harmless, useful for debugging).
+- `fcoemon` is **not** used (see pitfalls): `lab-fcoe-vn2vn.service`
+  (installed by `guest/fcoe-vn2vn.sh`) creates the ports from the cfg files
+  at boot. On the node it is ordered `Before=pve-storage.target
+  pve-guests.service`, so at shutdown the guests stop before the FCoE ports go
+  away.
+
+### Build and switch
+
+A fresh FCoE-only instance (`SAN_TRANSPORT=fcoe` in the environment or in the
+`LAB_CONF`; it implies `SAN_MTU=9000`):
+
+```sh
+export SAN_TRANSPORT=fcoe        # or put it into a copy of lab.conf (see lab.pvesan2.conf.example)
+./00-prepare.sh && ./10-networks.sh && ./20-san-target.sh && ./30-pve-node.sh
+./40-storage.sh && ./50-test-vm.sh && ./60-tools.sh
+```
+
+`20-san-target.sh` always configures the iSCSI target and, for `fcoe`, also
+the FCoE ports and `tcm_fc` targets; `40-storage.sh` sets up either the
+iSCSI sessions or the FCoE ports. An already built instance (VMs may be off)
+is **switched**, reversibly:
+
+```sh
+./switch-transport.sh fcoe       # iSCSI -> FCoE
+./switch-transport.sh iscsi      # FCoE -> iSCSI
+```
+
+The script (1) for `fcoe`, if the SAN networks do not have the MTU yet, shuts
+the node and the target down (node first), redefines the networks and starts
+the target and the node; (2) stops VM 100, deactivates the VG and removes the
+multipath map on the node and logs out of the iSCSI sessions (the node records
+stay, `node.startup manual`); (3) sets up the new transport (for `iscsi` it
+first destroys the FCoE ports on both VMs and resets the NIC MTU to 1500, the
+libvirt networks keep their MTU 9000, it is only a limit, so the iSCSI lab built on the default instance runs on networks with MTU 9000 and NICs with 1500); (4) runs `40-storage.sh`;
+(5) activates the VG and starts VM 100 again if it ran. It took 9-25 s
+without a network change (measured 2026-12-11; the node's shutdown with VM 100
+running and FCoE took 21 s). After a full shutdown and start (target first)
+the FCoE ports, the `tcm_fc` targets, the map and VM 100 come back by
+themselves; the same for iSCSI after switching back.
+
+**The LUN must never be visible through both transports at once**: multipath
+would merge four paths of the same WWID into one map, and the scenarios and
+captures would not be reproducible. That is why the node leaves the old
+transport before the new one comes up, and why the scripts never log in to
+both.
+
+`run-scenario.sh` detects the transport on the node (fc_host present = FCoE)
+and writes `fc-state.log` (fc_host `port_state`, rport `port_state`/`roles`,
+sd device state, every second) and `fc-sysfs.txt` instead of the iSCSI logs.
+`set-lun-vendor.sh` (scenario 7) is iSCSI only. `teardown.sh` and
+`60-tools.sh` do not depend on the transport.
+
+### FC timeouts (measured)
+
+multipathd copies `fast_io_fail_tmo` and `dev_loss_tmo` from the variant to
+the FC remote ports (`/sys/class/fc_remote_ports/rport-*/`); kernel defaults
+without them: `fast_io_fail_tmo 5`, `dev_loss_tmo` as below.
+
+| variant | in the variant | node ends up with `dev_loss_tmo` / `fast_io_fail_tmo` |
+|---------|----------------|--------------------------------------------------------|
+| `recommended`, `queue`, `fail`, `features`, `qwd`, `unset` | none | 66 / 5 (`no_path_retry 12` x `polling_interval 5` + 6) |
+| `fastio2`, `fastio2-fail` | `fast_io_fail_tmo 2` | not measured, same rule / 2 |
+| `pr1` | `dev_loss_tmo 30`, `fast_io_fail_tmo 5`, `no_path_retry 15` | **81** / 5 |
+
+multipathd raises `dev_loss_tmo` when it is lower than the queueing time
+(`no_path_retry x polling_interval` = 75 s for `pr1`, plus 6 s; this is the
+rule that fits both measured values, not taken from its source): the 30 s of
+the `pr1` variant never reach the rport. This is visible in the baseline of
+every capture (`baseline/sys/class/fc_remote_ports/*/dev_loss_tmo`).
+
+Measured on 2026-12-11 (all times from the cut, host clock):
+
+| event | target-side cut | initiator-side cut |
+|-------|-----------------|--------------------|
+| rport `Online -> Blocked` | 16.7 s (single path), 14.2 s and 19.2 s (two paths) | `fc_host` `Linkdown` and rport `Blocked` after 0.2-1 s |
+| path `failed/faulty` in multipath | 21.7 s (single path: rport blocked + `fast_io_fail_tmo` 5 s) | 6-7 s |
+| map `dead` (all paths) | 24 s (cut of both paths) | 7 s |
+| path device `transport-offline` | `fast_io_fail_tmo` after `Blocked` | 5 s after `Blocked` |
+| after the link is back: rport `Online` | 1.7 s | `Offline -> Online` of the host at once |
+| after the link is back: path `active ready` in multipath | 22 s (checker interval, `polling_interval 5` backs off to 20) | |
+
+Target-side cut: the initiator keeps carrier, so the loss is only noticed by
+the FIP VN2VN keep-alives of the peer (rport `Blocked` after about 15-20 s;
+the VN2VN beacon interval is 8 s, so this looks like two missed beacons plus
+jitter). That is slower than a real FC link, where the loss of signal is
+reported at once, and similar to the 15 s of iSCSI with NOP-Out 5/5/5. An
+initiator-side cut is seen immediately as carrier loss.
+
+`dev_loss_tmo`: scenario 20 (variant `pr1`, both paths cut 180 s) shows the
+removal: rports `Blocked -> Not Present` 82 s after they were blocked (+116 s
+and +121 s after capture start, i.e. about 96 s and 101 s after the cut),
+multipath `path sdb: gone` / `sda: gone`, `/sys/block/sd*` empty, the map
+stays (`dead`), queueing ends and `vgs` returns. When the links come back, the
+rports and the `sd` devices are discovered again by themselves (new rport,
+new `sd` entries) and multipath adds them without help. Unlike iSCSI, path
+devices are therefore removed after `dev_loss_tmo`.
+
+### Pitfalls found (FCoE)
+
+- `fcoemon` (`fcoe-utils.service`, Debian 1.0.34) reads `MODE="vn2vn"` but
+  creates the controllers in Fabric mode; they stay `Offline` (no FCF). Also
+  `fcoeadm -m vn2vn -c ethX` with `fcoemon` running ends `Offline`. Writing
+  the NIC name to `/sys/module/libfcoe/parameters/create_vn2vn` (or setting
+  `mode` to `VN2VN` while `enabled` is 0) gives `Online` ports at once.
+  `fcoemon` (and `fcoemon.socket`) are therefore masked and the lab's
+  `lab-fcoe-vn2vn.service` creates the ports from the same cfg files. This is
+  a deviation from "enable the `fcoe` service". `fcoeadm` does not work
+  without `fcoemon`; use the sysfs files.
+- The Debian unit `fcoe-utils.service` passes `--syslog=$SYSLOG`, a variable
+  `/etc/fcoe/config` does not define.
+- `targetcli` only lists `/tcm_fc` once the FCoE ports exist; `modprobe tcm_fc`
+  alone creates no `/sys/kernel/config/target/fc`.
+- `lldpad` is pulled in by `fcoe-utils`; it is disabled (no DCB needed).
+- `apt` on the node may hold the dpkg lock after a boot (unattended
+  upgrades): the scripts use `-o DPkg::Lock::Timeout=300`.
+- With the first version of the unit (no ordering against `pve-guests`), the
+  FCoE ports were destroyed at shutdown while VM 100 still ran, and the node's
+  shutdown hung in `pve-guests.service` on the queueing map for minutes.
+  `Before=pve-storage.target pve-guests.service` fixes the order.
+- `multipath -f` on a map that is already gone fails: `transport-quiesce.sh`
+  checks `/dev/mapper/<map>` first.
+- The networks are redefined with their old `<uuid>` (`net-define` of the same
+  name without it fails).
+- `virsh net-destroy` of a network with running guests is still not an
+  option (README above), so MTU changes need both VMs off.
 
 ## Pitfalls found while building the lab
 
@@ -401,17 +614,19 @@ script refuses to run with an empty `PREFIX`. Copy the captures first.
 | multipath-tools | 0.11.1-2 |
 | lvm2 | 2.03.31-2+pmx1 |
 | open-iscsi | 2.1.11-1+deb13u2 |
-| san-target | Debian 13, kernel 6.12, targetcli-fb 2.1.53 |
+| san-target | Debian 13, kernel 6.12.121+deb13, targetcli-fb 2.1.53 |
+| fcoe-utils (both VMs, FCoE transport) | 1.0.34-6, lldpad 1.1.1 (unused) |
 | host | libvirt 12.9.0, virt-install 5.1.0 |
 
 ## Files
 
 | file | purpose |
 |------|---------|
-| `lab.conf`, `lab.pvesan2.conf.example` | all parameters, second-instance example |
+| `lab.conf`, `lab.pvesan2.conf.example` | all parameters (`SAN_TRANSPORT`, `SAN_MTU`), second-instance example |
 | `lib.sh` | shared helpers (sourced) |
 | `00-prepare.sh` ... `60-tools.sh` | build steps |
 | `lssh`, `run-scenario.sh`, `set-lun-vendor.sh`, `teardown.sh` | operation |
+| `switch-transport.sh` | switch a built lab between iSCSI and FCoE |
 | `mpconf/*.conf` | multipath.conf variants |
 | `cloud-init/`, `net/` | templates (`envsubst`) for seeds and libvirt networks |
-| `guest/*.sh` | scripts piped into the VMs over ssh |
+| `guest/*.sh` | scripts piped into the VMs over ssh (several can be chained, `storage-setup*.sh` + `storage-common.sh`; `fcoe-vn2vn.sh`, `san-mtu.sh`, `target-fcoe.sh`, `transport-*.sh` for FCoE and switching) |

@@ -2,6 +2,7 @@
   <name>${NET_NAME}</name>
 ${NET_FORWARD}
   <bridge name='${NET_BRIDGE}' stp='on' delay='0'/>
+${NET_MTU}
   <ip address='${NET_SUBNET}.1' netmask='255.255.255.0'>
     <dhcp>
       <range start='${NET_SUBNET}.100' end='${NET_SUBNET}.200'/>
