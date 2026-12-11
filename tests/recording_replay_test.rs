@@ -2,7 +2,10 @@
 //!
 //! Every directory of `test-data/recordings/iscsi-lab-2026-12-09/` is a
 //! `pve-san-replay export` of a recording the 0.4.0 daemon wrote on the
-//! iSCSI lab (`lab/iscsi-multipath/run-scenario.sh` scenarios 16-21). Each
+//! iSCSI lab (`lab/iscsi-multipath/run-scenario.sh` scenarios 16-21);
+//! `test-data/recordings/fcoe-lab-2026-12-11/` holds one recording of the
+//! same lab on the FCoE transport, where the path devices are removed by
+//! `dev_loss_tmo` while the map is dead. Each
 //! test reads the recording, replays its observations through a fresh
 //! decision core with the recorded options, and checks that
 //!
@@ -26,12 +29,11 @@ use std::path::PathBuf;
 use pve_san_fenced::fencing::{Action, EscalationReason};
 use pve_san_fenced::record::{read_recording, replay};
 
-/// One recording directory of the 2026-12-09 lab session.
+/// One recording directory: `<session>/<run>` below `test-data/recordings/`.
 fn recording_dir(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("test-data")
         .join("recordings")
-        .join("iscsi-lab-2026-12-09")
         .join(name)
 }
 
@@ -66,7 +68,7 @@ fn fenced_all_paths_kill_off_kills_the_vm_once() {
     // no_path_retry 12: the map queues for 60 s, then the daemon (live mode)
     // kills the test VM once and verifies it is gone; no escalation.
     assert_eq!(
-        fencing_decisions("20261209T084737Z-fenced-all-paths-kill-off"),
+        fencing_decisions("iscsi-lab-2026-12-09/20261209T084737Z-fenced-all-paths-kill-off"),
         vec!["kill VM 100 on mpatha".to_string()]
     );
 }
@@ -76,7 +78,7 @@ fn fenced_fail_all_paths_kills_the_vm_once() {
     // no_path_retry fail: I/O errors at once, the kill follows the debounce;
     // the map recovers afterwards without a second kill.
     assert_eq!(
-        fencing_decisions("20261209T085241Z-fenced-fail-all-paths"),
+        fencing_decisions("iscsi-lab-2026-12-09/20261209T085241Z-fenced-fail-all-paths"),
         vec!["kill VM 100 on mpatha".to_string()]
     );
 }
@@ -86,7 +88,7 @@ fn fenced_queue_kill_dead_escalates() {
     // no_path_retry queue (test mode): the map queues forever, no kill can
     // succeed, the daemon escalates instead of killing.
     assert_eq!(
-        fencing_decisions("20261209T085625Z-fenced-queue-kill-dead"),
+        fencing_decisions("iscsi-lab-2026-12-09/20261209T085625Z-fenced-queue-kill-dead"),
         vec!["escalate: mpatha queues forever".to_string()]
     );
 }
@@ -96,7 +98,7 @@ fn fenced_all_paths_recover_takes_no_action() {
     // The paths come back after 25 s, before the debounce and the queueing
     // end: no kill, no escalation.
     assert_eq!(
-        fencing_decisions("20261209T085942Z-fenced-all-paths-recover"),
+        fencing_decisions("iscsi-lab-2026-12-09/20261209T085942Z-fenced-all-paths-recover"),
         Vec::<String>::new()
     );
 }
@@ -107,7 +109,7 @@ fn fenced_pr1_all_paths_kill_off_kills_the_vm_once() {
     // fast_io_fail_tmo 5): the map queues for 75 s, then the daemon kills
     // the test VM once; no escalation.
     assert_eq!(
-        fencing_decisions("20261209T091940Z-fenced-pr1-all-paths-kill-off"),
+        fencing_decisions("iscsi-lab-2026-12-09/20261209T091940Z-fenced-pr1-all-paths-kill-off"),
         vec!["kill VM 100 on mpatha".to_string()]
     );
 }
@@ -117,7 +119,19 @@ fn fenced_pr1_all_paths_recover_takes_no_action() {
     // The PR #1 multipath.conf with the paths back after 25 s, inside the
     // 75 s queueing window: no kill, no escalation.
     assert_eq!(
-        fencing_decisions("20261209T092439Z-fenced-pr1-all-paths-recover"),
+        fencing_decisions("iscsi-lab-2026-12-09/20261209T092439Z-fenced-pr1-all-paths-recover"),
         Vec::<String>::new()
+    );
+}
+
+#[test]
+fn fcoe_pr1_all_paths_kill_off_kills_the_vm_once() {
+    // FCoE, the PR #1 multipath.conf: multipathd raises the rport
+    // dev_loss_tmo to 81 s, so the path devices are removed around the end
+    // of the 75 s queueing; the daemon still kills the test VM once after
+    // queueing ended, no escalation.
+    assert_eq!(
+        fencing_decisions("fcoe-lab-2026-12-11/20261211T174609Z-fenced-pr1-all-paths-kill-off"),
+        vec!["kill VM 100 on mpatha".to_string()]
     );
 }

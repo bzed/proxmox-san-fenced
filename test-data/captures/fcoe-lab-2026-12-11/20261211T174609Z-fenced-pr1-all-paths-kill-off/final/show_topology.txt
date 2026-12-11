@@ -1,0 +1,2 @@
+mpatha (360000000000000000000000000000001) dm-0 ##,##
+size=8.0G features='0' hwhandler='0' wp=rw
