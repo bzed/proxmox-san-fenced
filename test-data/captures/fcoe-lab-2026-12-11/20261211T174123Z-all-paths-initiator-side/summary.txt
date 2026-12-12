@@ -1,0 +1,63 @@
+scenario: all-paths-initiator-side
++20.271s fc host6: Online -> Linkdown
++20.271s fc rport-6:0-0: Online -> Blocked
++21.272s fc host7: Online -> Linkdown
++21.272s fc rport-7:0-0: Online -> Blocked
++23.258s probe vgs_json blocked
++23.277s probe vgs_pvestatd blocked
++26.273s mpatha paths: 2 -> 1
++26.273s mpatha path sdb: dm_st=failed chk_st=faulty
++27.264s mpatha queueing: 12 chk -> 61 sec
++27.264s mpatha dead: true
++27.264s mpatha paths: 1 -> 0
++27.264s mpatha path sda: dm_st=failed chk_st=faulty
++28.270s mpatha queueing: 61 sec -> 60 sec
++29.259s mpatha queueing: 60 sec -> 59 sec
++30.273s mpatha queueing: 59 sec -> 58 sec
++31.277s mpatha queueing: 58 sec -> 57 sec
++32.275s mpatha queueing: 57 sec -> 56 sec
++33.283s mpatha queueing: 56 sec -> 55 sec
++34.274s mpatha queueing: 55 sec -> 54 sec
++35.274s mpatha queueing: 54 sec -> 53 sec
++36.258s mpatha queueing: 53 sec -> 52 sec
++37.266s mpatha queueing: 52 sec -> 51 sec
++38.264s mpatha queueing: 51 sec -> 50 sec
++39.278s mpatha queueing: 50 sec -> 49 sec
++40.278s mpatha queueing: 49 sec -> 48 sec
++41.263s mpatha queueing: 48 sec -> 47 sec
++42.261s mpatha queueing: 47 sec -> 46 sec
++43.277s mpatha queueing: 46 sec -> 45 sec
++44.298s mpatha queueing: 45 sec -> 44 sec
++45.257s mpatha queueing: 44 sec -> 43 sec
++45.257s fc host6: Linkdown -> Offline
++45.257s fc host7: Linkdown -> Offline
++46.261s mpatha queueing: 43 sec -> 42 sec
++46.261s fc host6: Offline -> Online
++46.261s fc host7: Offline -> Online
++46.261s fc rport-6:0-0: Blocked -> Online
++46.261s fc rport-7:0-0: Blocked -> Online
++47.260s mpatha queueing: 42 sec -> 41 sec
++48.262s mpatha queueing: 41 sec -> 40 sec
++49.260s mpatha queueing: 40 sec -> 39 sec
++50.270s mpatha queueing: 39 sec -> 38 sec
++51.259s mpatha queueing: 38 sec -> 37 sec
++52.258s mpatha queueing: 37 sec -> 36 sec
++53.258s mpatha queueing: 36 sec -> 35 sec
++54.259s mpatha queueing: 35 sec -> 34 sec
++55.258s mpatha queueing: 34 sec -> 33 sec
++56.258s mpatha queueing: 33 sec -> 32 sec
++57.258s mpatha queueing: 32 sec -> 31 sec
++58.258s mpatha queueing: 31 sec -> 30 sec
++59.259s mpatha queueing: 30 sec -> 29 sec
++60.258s mpatha queueing: 29 sec -> 28 sec
++61.258s mpatha queueing: 28 sec -> 27 sec
++62.258s mpatha queueing: 27 sec -> 26 sec
++63.271s mpatha queueing: 26 sec -> 25 sec
++64.262s mpatha queueing: 25 sec -> 24 sec
++65.273s mpatha queueing: 24 sec -> 12 chk
++65.273s mpatha dead: false
++65.273s mpatha paths: 0 -> 2
++65.273s mpatha path sda: dm_st=active chk_st=ready
++65.273s mpatha path sdb: dm_st=active chk_st=ready
++68.279s probe vgs_json recovered
++68.281s probe vgs_pvestatd recovered

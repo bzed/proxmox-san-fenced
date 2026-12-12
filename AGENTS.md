@@ -13,7 +13,7 @@ helper tools.
 - `libsan-anonymize/`: anonymization library (value dictionary and pattern scrubbers) shared by the capture and replay tools
 - `tools/`: helper and mock tools (`mpath-query`, `pve-san-query`, `pve-san-capture`, `pve-san-replay`, `mpath-mockd`, `pvesh-mock`)
 - `test-data/`: real-life captured data used by the tests, never edit it (`test-data/captures/`: complete `pve-san-capture` runs, one directory per session)
-- `lab/`: reproducible test labs (`lab/iscsi-multipath/`: libvirt iSCSI dual-path stand-in for an FC SAN, scripts and README, Debian/Linux host only)
+- `lab/`: reproducible test labs (`lab/iscsi-multipath/`: libvirt dual-path stand-in for an FC SAN, scripts and README: iSCSI, or software FCoE in VN2VN mode with real FC transport sysfs, switchable with `switch-transport.sh`; Debian/Linux host only)
 - `debian/`, `.github/workflows/`: packaging and CI (Linux only)
 
 ## Common commands

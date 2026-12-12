@@ -30,7 +30,7 @@ use pve_san_fenced::record::{read_recording, recording_from_capture, RecordBody}
 #[derive(Parser, Debug)]
 #[command(name = "pve-san-replay")]
 #[command(author = "PVE SAN Fenced")]
-#[command(version = "0.4.0")]
+#[command(version)]
 #[command(about = "Replay, export and convert SAN fencing recordings", long_about = None)]
 struct Cli {
     #[command(subcommand)]

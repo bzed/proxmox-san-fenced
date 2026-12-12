@@ -1,0 +1,75 @@
+2026-12-12T00:48:25.366227+00:00 pve001 multipathd[325]: sdb: mark as failed
+2026-12-12T00:48:25.366227+00:00 pve001 multipathd[325]: mpatha: remaining active paths: 1
+2026-12-12T00:48:25.715880+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:48:25.715880+00:00 pve001 multipathd[325]: checker failed path 8:0 in map mpatha
+2026-12-12T00:48:25.715880+00:00 pve001 multipathd[325]: mpatha: Entering recovery mode: max_retries=15
+2026-12-12T00:48:25.715880+00:00 pve001 multipathd[325]: mpatha: remaining active paths: 0
+2026-12-12T00:48:25.715880+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:48:26.716083+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:48:27.716335+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:48:30.716863+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:48:35.717401+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:48:40.718022+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:48:45.718663+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:48:46.718899+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:48:50.719384+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:48:55.720017+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:00.720555+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:05.721183+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:05.721183+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:49:10.721618+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:15.722139+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:20.722765+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:24.723257+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:49:25.723468+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:30.724014+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:35.724656+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:40.725179+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:40.725179+00:00 pve001 multipathd[325]: mpatha: Disable queueing
+2026-12-12T00:49:43.725708+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:49:45.725927+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:50.726525+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:49:55.727231+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:00.728039+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:02.728427+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:50:05.728800+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:10.729431+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:15.730036+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:20.730550+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:21.730711+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:50:25.731080+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:30.731659+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:35.732302+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:40.732868+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:40.732868+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:50:45.733497+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:50.734857+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:50:55.735671+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:00.736259+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:00.736259+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:51:05.737029+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:10.737697+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:15.738314+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:20.738928+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:20.738928+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:51:25.739570+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:30.740015+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:35.740608+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:40.741179+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:40.741179+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:51:45.741849+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:50.742464+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:51:55.743134+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:52:00.743991+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:52:00.743991+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:52:05.744587+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:52:10.745096+00:00 pve001 multipathd[325]: mpatha: sda - directio checker reports path is down
+2026-12-12T00:52:15.750781+00:00 pve001 multipathd[325]: mpatha: sda - directio checker reports path is up
+2026-12-12T00:52:15.750781+00:00 pve001 multipathd[325]: 8:0: reinstated
+2026-12-12T00:52:15.750781+00:00 pve001 multipathd[325]: mpatha: queue_if_no_path enabled
+2026-12-12T00:52:15.750781+00:00 pve001 multipathd[325]: mpatha: Recovered to normal mode
+2026-12-12T00:52:15.750781+00:00 pve001 multipathd[325]: mpatha: remaining active paths: 1
+2026-12-12T00:52:20.756785+00:00 pve001 multipathd[325]: mpatha: sdb - directio checker reports path is down
+2026-12-12T00:52:40.768742+00:00 pve001 multipathd[325]: mpatha: sdb - directio checker reports path is up
+2026-12-12T00:52:40.768742+00:00 pve001 multipathd[325]: 8:16: reinstated
+2026-12-12T00:52:40.768742+00:00 pve001 multipathd[325]: mpatha: remaining active paths: 2

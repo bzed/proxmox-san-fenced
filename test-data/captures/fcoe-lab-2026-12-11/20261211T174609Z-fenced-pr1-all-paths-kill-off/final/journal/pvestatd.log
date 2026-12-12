@@ -1,0 +1,14 @@
+2026-12-11T17:46:53.406262+00:00 pve001 pvestatd[1123]: LVM status unavailable - '/sbin/vgs' or lock acquisition timed out
+2026-12-11T17:46:53.424039+00:00 pve001 pvestatd[1123]: status update time (15.042 seconds)
+2026-12-11T17:47:07.449411+00:00 pve001 pvestatd[1123]: LVM status unavailable - another LVM status command is still running
+2026-12-11T17:47:07.450761+00:00 pve001 pvestatd[1123]: status update time (14.027 seconds)
+2026-12-11T17:47:07.492730+00:00 pve001 perl[1123]: submitted notification 00000000-0000-0000-0000-000000000006 to notification queue
+2026-12-11T17:47:21.509948+00:00 pve001 pvestatd[1123]: LVM status unavailable - another LVM status command is still running
+2026-12-11T17:47:21.513049+00:00 pve001 pvestatd[1123]: status update time (14.062 seconds)
+2026-12-11T17:47:35.536061+00:00 pve001 pvestatd[1123]: LVM status unavailable - another LVM status command is still running
+2026-12-11T17:47:35.537599+00:00 pve001 pvestatd[1123]: status update time (14.024 seconds)
+2026-12-11T17:47:49.562433+00:00 pve001 pvestatd[1123]: LVM status unavailable - another LVM status command is still running
+2026-12-11T17:47:49.577837+00:00 pve001 pvestatd[1123]: status update time (14.040 seconds)
+2026-12-11T17:48:03.645144+00:00 pve001 pvestatd[1123]: LVM status unavailable - another LVM status command is still running
+2026-12-11T17:48:03.647040+00:00 pve001 pvestatd[1123]: status update time (14.069 seconds)
+2026-12-11T17:48:23.713330+00:00 pve001 perl[1123]: submitted notification 00000000-0000-0000-0000-000000000007 to notification queue

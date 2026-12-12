@@ -1,0 +1,42 @@
+2026-12-12T00:54:35.829599+00:00 pve001 pvestatd[1131]: LVM status unavailable - '/sbin/vgs' or lock acquisition timed out
+2026-12-12T00:54:35.831601+00:00 pve001 pvestatd[1131]: status update time (15.026 seconds)
+2026-12-12T00:54:49.856752+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:54:49.858428+00:00 pve001 pvestatd[1131]: status update time (14.027 seconds)
+2026-12-12T00:55:03.877040+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:55:03.884185+00:00 pve001 pvestatd[1131]: status update time (14.026 seconds)
+2026-12-12T00:55:17.903747+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:55:17.910311+00:00 pve001 pvestatd[1131]: status update time (14.026 seconds)
+2026-12-12T00:55:31.929292+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:55:31.935039+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:55:45.953789+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:55:45.959617+00:00 pve001 pvestatd[1131]: status update time (14.024 seconds)
+2026-12-12T00:55:59.978533+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:55:59.985251+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:56:14.008266+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:56:14.014570+00:00 pve001 pvestatd[1131]: status update time (14.029 seconds)
+2026-12-12T00:56:28.038182+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:56:28.040060+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:56:42.063060+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:56:42.064709+00:00 pve001 pvestatd[1131]: status update time (14.024 seconds)
+2026-12-12T00:56:56.088794+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:56:56.091392+00:00 pve001 pvestatd[1131]: status update time (14.026 seconds)
+2026-12-12T00:57:10.117571+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:57:10.123656+00:00 pve001 pvestatd[1131]: status update time (14.032 seconds)
+2026-12-12T00:57:24.142878+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:57:24.149118+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:57:38.173987+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:57:38.175683+00:00 pve001 pvestatd[1131]: status update time (14.026 seconds)
+2026-12-12T00:57:52.194318+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:57:52.201053+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:58:06.220531+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:58:06.226555+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:58:20.250425+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:58:20.252028+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:58:34.272694+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:58:34.279611+00:00 pve001 pvestatd[1131]: status update time (14.027 seconds)
+2026-12-12T00:58:48.298896+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:58:48.304625+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)
+2026-12-12T00:59:02.329681+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:59:02.332212+00:00 pve001 pvestatd[1131]: status update time (14.027 seconds)
+2026-12-12T00:59:16.355883+00:00 pve001 pvestatd[1131]: LVM status unavailable - another LVM status command is still running
+2026-12-12T00:59:16.357748+00:00 pve001 pvestatd[1131]: status update time (14.025 seconds)

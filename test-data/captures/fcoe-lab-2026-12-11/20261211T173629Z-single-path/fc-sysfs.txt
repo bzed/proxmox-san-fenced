@@ -1,0 +1,24 @@
+/sys/class/fc_host/host6/port_name:0x2000525400150120
+/sys/class/fc_host/host7/port_name:0x2000525400150220
+/sys/class/fc_host/host6/port_id:0x000120
+/sys/class/fc_host/host7/port_id:0x000220
+/sys/class/fc_host/host6/port_state:Online
+/sys/class/fc_host/host7/port_state:Online
+/sys/class/fc_host/host6/port_type:NPort (fabric via point-to-point)
+/sys/class/fc_host/host7/port_type:NPort (fabric via point-to-point)
+/sys/class/fc_host/host6/speed:unknown
+/sys/class/fc_host/host7/speed:unknown
+/sys/class/fc_host/host6/symbolic_name:fcoe v0.1 over sana0
+/sys/class/fc_host/host7/symbolic_name:fcoe v0.1 over sanb0
+/sys/class/fc_remote_ports/rport-6:0-0/port_name:0x2000525400150110
+/sys/class/fc_remote_ports/rport-7:0-0/port_name:0x2000525400150210
+/sys/class/fc_remote_ports/rport-6:0-0/port_id:0x000110
+/sys/class/fc_remote_ports/rport-7:0-0/port_id:0x000210
+/sys/class/fc_remote_ports/rport-6:0-0/port_state:Online
+/sys/class/fc_remote_ports/rport-7:0-0/port_state:Online
+/sys/class/fc_remote_ports/rport-6:0-0/roles:FCP Target, FCP Initiator
+/sys/class/fc_remote_ports/rport-7:0-0/roles:FCP Target, FCP Initiator
+/sys/class/fc_remote_ports/rport-6:0-0/dev_loss_tmo:66
+/sys/class/fc_remote_ports/rport-7:0-0/dev_loss_tmo:66
+/sys/class/fc_remote_ports/rport-6:0-0/fast_io_fail_tmo:5
+/sys/class/fc_remote_ports/rport-7:0-0/fast_io_fail_tmo:5

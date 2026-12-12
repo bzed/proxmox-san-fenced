@@ -1,0 +1,2 @@
+/sys/block/sda/device/state blocked
+/sys/block/sdb/device/state running

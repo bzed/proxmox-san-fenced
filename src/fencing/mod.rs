@@ -16,6 +16,7 @@
 //! - [`FencingCore::step`] is deterministic: the same observation sequence
 //!   and timestamps always produce the same actions.
 
+mod config_store;
 mod core;
 mod discovery;
 mod episodes;
@@ -25,6 +26,7 @@ mod pid_watch;
 mod policy;
 #[cfg(test)]
 pub(crate) mod testutil;
+mod timeouts;
 mod trigger;
 mod types;
 
@@ -35,5 +37,5 @@ pub use map::{
 };
 pub use types::{
     Action, CoreOptions, EscalationReason, IssueLevel, KillOutcome, Liveness, MapConfig,
-    Observation, Transport,
+    Observation, PathTimeouts, Transport,
 };

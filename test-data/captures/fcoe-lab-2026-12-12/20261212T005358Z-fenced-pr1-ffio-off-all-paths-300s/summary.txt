@@ -1,0 +1,9 @@
+scenario: fenced-pr1-ffio-off-all-paths-300s
++22.210s probe vgs_json blocked
++22.210s probe vgs_pvestatd blocked
++39.212s fc rport-6:0-0: Online -> Blocked
++39.212s fc rport-7:0-0: Online -> Blocked
++321.212s fc rport-6:0-0: Blocked -> Online
++321.212s fc rport-7:0-0: Blocked -> Online
++322.212s probe vgs_pvestatd recovered
++322.212s probe vgs_json recovered

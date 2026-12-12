@@ -1,0 +1,23 @@
+{
+  "args": {
+    "interval": 1,
+    "kill_delay": 0,
+    "kill_map": null,
+    "kill_pid": null,
+    "node_name": "pve001",
+    "probe_timeout": 30,
+    "raw": false,
+    "scenario": "fenced-pr1-dlt-infinity-all-paths-240s",
+    "slow_interval": 5,
+    "socket": "@/org/kernel/linux/storage/multipathd",
+    "stop_when_settled": true
+  },
+  "leak_check": "passed",
+  "start": "2026-12-12T00:47:44Z",
+  "stop": "2026-12-12T00:52:58Z",
+  "stop_reason": "settled",
+  "versions": {
+    "uname": "7.0.14-32-pve",
+    "versions": "lvm2 2.03.31-2+pmx1\nmultipath-tools 0.11.1-2\npve-manager 9.3.1\nqemu-server 9.2.24"
+  }
+}

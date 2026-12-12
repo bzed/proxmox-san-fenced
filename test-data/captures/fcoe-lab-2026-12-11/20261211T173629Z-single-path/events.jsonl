@@ -1,0 +1,8 @@
+{"t_ms":36825,"event":"fc-port-state","port":"rport-6:0-0","from":"Online","to":"Blocked"}
+{"t_ms":41830,"event":"map-path-count","map":"mpatha","from":2,"to":1}
+{"t_ms":41830,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":43833,"event":"qemu-state","pid":4987,"from":"S","to":"R"}
+{"t_ms":44835,"event":"qemu-state","pid":4987,"from":"R","to":"S"}
+{"t_ms":61848,"event":"fc-port-state","port":"rport-6:0-0","from":"Blocked","to":"Online"}
+{"t_ms":83826,"event":"map-path-count","map":"mpatha","from":1,"to":2}
+{"t_ms":83826,"event":"path-state","map":"mpatha","dev":"sdb","dm_st":"active","chk_st":"ready"}

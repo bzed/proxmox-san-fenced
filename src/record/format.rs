@@ -359,6 +359,7 @@ mod tests {
             fast_io_fail_tmo: None,
             queue_without_daemon: Some(false),
             transport: crate::fencing::Transport::Iscsi,
+            path_timeouts: Vec::new(),
         }
     }
 

@@ -1,0 +1,12 @@
+  {
+      "report": [
+          {
+              "lv": [
+                  {"lv_name":"lv-0001", "vg_name":"vg-san-01", "devices":"/dev/mapper/mpatha(0)"}
+              ]
+          }
+      ]
+      ,
+      "log": [
+      ]
+  }

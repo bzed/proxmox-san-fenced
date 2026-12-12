@@ -1,0 +1,26 @@
+2026-12-11T17:46:48.934686+00:00 pve001 multipathd[348]: sdb: mark as failed
+2026-12-11T17:46:48.934686+00:00 pve001 multipathd[348]: mpatha: remaining active paths: 1
+2026-12-11T17:46:49.396150+00:00 pve001 multipathd[348]: mpatha: sdb - path offline
+2026-12-11T17:46:53.026177+00:00 pve001 multipathd[348]: sda: mark as failed
+2026-12-11T17:46:53.026177+00:00 pve001 multipathd[348]: mpatha: Entering recovery mode: max_retries=15
+2026-12-11T17:46:53.026177+00:00 pve001 multipathd[348]: mpatha: remaining active paths: 0
+2026-12-11T17:46:53.396905+00:00 pve001 multipathd[348]: mpatha: sda - path offline
+2026-12-11T17:46:55.397238+00:00 pve001 multipathd[348]: mpatha: sdb - path offline
+2026-12-11T17:46:55.397238+00:00 pve001 multipathd[348]: mpatha: sda - path offline
+2026-12-11T17:47:14.401798+00:00 pve001 multipathd[348]: mpatha: sdb - path offline
+2026-12-11T17:47:14.401798+00:00 pve001 multipathd[348]: mpatha: sda - path offline
+2026-12-11T17:47:33.406740+00:00 pve001 multipathd[348]: mpatha: sdb - path offline
+2026-12-11T17:47:33.406740+00:00 pve001 multipathd[348]: mpatha: sda - path offline
+2026-12-11T17:47:52.411928+00:00 pve001 multipathd[348]: mpatha: sdb - path offline
+2026-12-11T17:47:52.411928+00:00 pve001 multipathd[348]: mpatha: sda - path offline
+2026-12-11T17:48:05.748820+00:00 pve001 multipathd[348]: mpatha: Raising dev_loss_tmo to 81 because of no_path_retry setting
+2026-12-11T17:48:05.748820+00:00 pve001 multipathd[348]: mpatha: reload [0 16777216 multipath 1 queue_if_no_path 1 alua 1 1 round-robin 0 1 1 8:0 1]
+2026-12-11T17:48:05.768784+00:00 pve001 multipathd[348]: check_removed_paths: sdb: freeing path in removed state
+2026-12-11T17:48:05.768784+00:00 pve001 multipathd[348]: sync_map_state: failing sda state 2 dmstate 2
+2026-12-11T17:48:05.768784+00:00 pve001 multipathd[348]: 8:16: path removed from map mpatha
+2026-12-11T17:48:08.414918+00:00 pve001 multipathd[348]: mpatha: Disable queueing
+2026-12-11T17:48:09.843897+00:00 pve001 multipathd[348]: mpatha: can't flush
+2026-12-11T17:48:09.843897+00:00 pve001 multipathd[348]: mpatha: queueing disabled
+2026-12-11T17:48:09.843897+00:00 pve001 multipathd[348]: mpatha: reload [0 16777216 multipath 0 0 0 0]
+2026-12-11T17:48:09.851716+00:00 pve001 multipathd[348]: check_removed_paths: sda: freeing path in removed state
+2026-12-11T17:48:09.851716+00:00 pve001 multipathd[348]: 8:0: path removed from map mpatha

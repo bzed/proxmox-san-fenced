@@ -125,3 +125,16 @@ with inline configurations.
   tests (`tests/recording_replay_test.rs`) are not affected; new exports keep
   the version intact (covered by
   `dotted_value_is_not_replaced_inside_a_longer_dotted_number`).
+
+## test-data/captures: sysfs slave links
+
+`pve-san-capture` flattens `baseline/sys/block/<dm>/slaves/*` to plain files,
+so the symlink targets that name the transport (`.../session2/...` for iSCSI,
+`.../rport-6:0-0/...` for FC) are not part of any capture. The iSCSI captures
+also carry no `class/iscsi_session` or `class/iscsi_connection` attributes.
+
+- Affected: `transport_sysfs` (`src/transport_sysfs.rs`).
+- Workaround: its unit tests and the integration tests generate sysfs trees
+  with the real relative link shapes and class attribute files. The FC
+  `class/fc_remote_ports/*` attributes of the FCoE captures are real data and
+  are used by the capture conversion and the effective-timeouts tests.

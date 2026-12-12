@@ -1,0 +1,4 @@
+{"t_ms":36130,"event":"map-path-count","map":"mpatha","from":2,"to":1}
+{"t_ms":36130,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"failed","chk_st":"faulty"}
+{"t_ms":88131,"event":"map-path-count","map":"mpatha","from":1,"to":2}
+{"t_ms":88131,"event":"path-state","map":"mpatha","dev":"sda","dm_st":"active","chk_st":"ready"}

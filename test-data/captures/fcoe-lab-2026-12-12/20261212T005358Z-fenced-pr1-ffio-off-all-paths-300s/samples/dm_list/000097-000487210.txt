@@ -1,0 +1,2 @@
+/sys/block/dm-0/dm/name mpatha
+/sys/block/dm-1/dm/name vg--san--01-lv--0001

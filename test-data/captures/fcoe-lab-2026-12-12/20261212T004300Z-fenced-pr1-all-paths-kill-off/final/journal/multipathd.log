@@ -1,0 +1,38 @@
+2026-12-12T00:43:38.133492+00:00 pve001 multipathd[325]: sdb: mark as failed
+2026-12-12T00:43:38.133492+00:00 pve001 multipathd[325]: mpatha: remaining active paths: 1
+2026-12-12T00:43:38.639390+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:43:38.639390+00:00 pve001 multipathd[325]: checker failed path 8:0 in map mpatha
+2026-12-12T00:43:38.639390+00:00 pve001 multipathd[325]: mpatha: Entering recovery mode: max_retries=15
+2026-12-12T00:43:38.639390+00:00 pve001 multipathd[325]: mpatha: remaining active paths: 0
+2026-12-12T00:43:38.639390+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:43:39.639647+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:43:43.640543+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:43:46.640282+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:43:47.640453+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:43:51.640720+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:43:55.641283+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:00.641935+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:05.642478+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:05.642478+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:44:10.642976+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:15.643630+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:20.646959+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:24.647406+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:44:25.647722+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:30.648341+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:35.649431+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:40.649900+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:43.650254+00:00 pve001 multipathd[325]: mpatha: sdb - path offline
+2026-12-12T00:44:45.650447+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:50.651075+00:00 pve001 multipathd[325]: mpatha: sda - path offline
+2026-12-12T00:44:53.651745+00:00 pve001 multipathd[325]: mpatha: Disable queueing
+2026-12-12T00:44:54.953753+00:00 pve001 multipathd[325]: mpatha: Raising dev_loss_tmo to 81 because of no_path_retry setting
+2026-12-12T00:44:54.953753+00:00 pve001 multipathd[325]: mpatha: reload [0 16777216 multipath 0 1 alua 1 1 round-robin 0 1 1 8:0 1]
+2026-12-12T00:44:54.969588+00:00 pve001 multipathd[325]: check_removed_paths: sdb: freeing path in removed state
+2026-12-12T00:44:54.969714+00:00 pve001 multipathd[325]: sync_map_state: failing sda state 2 dmstate 2
+2026-12-12T00:44:54.969714+00:00 pve001 multipathd[325]: 8:16: path removed from map mpatha
+2026-12-12T00:44:54.969768+00:00 pve001 multipathd[325]: mpatha: can't flush
+2026-12-12T00:44:54.969768+00:00 pve001 multipathd[325]: mpatha: queueing disabled
+2026-12-12T00:44:54.969768+00:00 pve001 multipathd[325]: mpatha: reload [0 16777216 multipath 0 0 0 0]
+2026-12-12T00:44:54.978478+00:00 pve001 multipathd[325]: check_removed_paths: sda: freeing path in removed state
+2026-12-12T00:44:54.978582+00:00 pve001 multipathd[325]: 8:0: path removed from map mpatha

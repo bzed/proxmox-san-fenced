@@ -1,5 +1,6 @@
 #!/bin/bash
-# Change the SCSI vendor ID of the lab LUN (README, scenario 7).
+# Change the SCSI vendor ID of the lab LUN (README, scenario 7). iSCSI transport
+# only (the tcm_fc export of the FCoE transport is not touched).
 # usage: set-lun-vendor.sh <vendor, max 8 chars>   e.g. PVESANLB, or LIO-ORG to revert
 #
 # Stops the test VM, deactivates the VG, logs the initiator out, recreates the
@@ -12,6 +13,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 [[ $# -eq 1 && -n $1 && ${#1} -le 8 ]] || die "usage: $0 <vendor, 1-8 characters>"
 vendor=$1
+if ssh_node pve 'ls /sys/class/fc_host/host* >/dev/null 2>&1'; then
+    die "the node uses FCoE: this script only handles the iSCSI LUN export, run ./switch-transport.sh iscsi first"
+fi
 
 ssh_node pve "set -e
 qm stop $TESTVM_ID --timeout 60 || true

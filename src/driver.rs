@@ -212,14 +212,16 @@ async fn poll_core(
     };
     actions.extend(core.step(t_ms, &maps_observation));
 
+    // A failed config query (empty text) or a failed maps poll has nothing to
+    // merge: no Config observation is fed or recorded for it, so the core
+    // keeps the configs it has (an empty observation would not be a change
+    // of the config but a loss of it).
     let config_text = inputs::fetch_config(&options.socket, options.op_timeout).await;
-    let configs = crate::config::map_configs(
-        maps_result.as_deref().unwrap_or_default(),
-        &config_text,
-        &options.host.sys_root,
-    );
-    recorder.config(t_ms, &config_text, &configs);
-    actions.extend(core.step(t_ms, &Observation::Config(configs)));
+    if let (Ok(maps), false) = (&maps_result, config_text.is_empty()) {
+        let configs = crate::config::map_configs(maps, &config_text, &options.host.sys_root);
+        recorder.config(t_ms, &config_text, &configs);
+        actions.extend(core.step(t_ms, &Observation::Config(configs)));
+    }
 
     // The QEMU PID directory listing: a new or changed PID file requests an
     // immediate discovery run.

@@ -1,0 +1,24 @@
+2026-12-12T00:53:16.275Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:53:16.291Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T00:53:16.306Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T00:53:16.322Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T00:53:16.506Z multipath.conf variant pr1-dlt-infinity-ffio-off installed, multipathd reconfigured
+2026-12-12T00:53:18.390Z qm start 100
+2026-12-12T00:53:58.582Z ready: 2 paths active, VM 100 running as PID 16555
+2026-12-12T00:53:58.668Z before the cut: rport timers: rport-6:0-0/port_state:Online rport-7:0-0/port_state:Online rport-6:0-0/dev_loss_tmo:600 rport-7:0-0/dev_loss_tmo:600 rport-6:0-0/fast_io_fail_tmo:off rport-7:0-0/fast_io_fail_tmo:off 
+2026-12-12T00:53:58.938Z capture started: scenario fenced-pr1-ffio-off-all-paths-300s pid 16810 args: --stop-when-settled
+2026-12-12T00:53:59.117Z pve-san-fenced started (live mode) pid 16845, recording to /root/captures/fenced-pr1-ffio-off-all-paths-300s.fenced/recording
+2026-12-12T00:54:18.136Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-12T00:54:18.151Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-12T00:56:18.244Z cut +120 s: rport timers: rport-6:0-0/port_state:Blocked rport-7:0-0/port_state:Blocked rport-6:0-0/dev_loss_tmo:600 rport-7:0-0/dev_loss_tmo:600 rport-6:0-0/fast_io_fail_tmo:off rport-7:0-0/fast_io_fail_tmo:off 
+2026-12-12T00:59:18.291Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:59:18.309Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T01:00:28.588Z pve-san-fenced stopped: 2
+CRITICAL - map mpatha: fast_io_fail_tmo is off on rport-6:0-0, rport-7:0-0: paths never fail while the link is down, no fencing until dev_loss_tmo expires (poll_interval=5s) (recording=/root/captures/fenced-pr1-ffio-off-all-paths-300s.fenced/recording)
+2026-12-12T01:04:59.068Z SIGINT sent to capture
+2026-12-12T01:05:03.512Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T01:05:03.525Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T01:05:03.540Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T01:05:03.556Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T01:05:04.144Z fetched to /var/tmp/pvesan-lab/captures/20261212T005358Z-fenced-pr1-ffio-off-all-paths-300s
+2026-12-12T01:05:04.237Z multipath.conf variant recommended restored

@@ -1,0 +1,17 @@
+2026-12-11T17:41:21.572Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-11T17:41:21.627Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-11T17:41:21.662Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-11T17:41:21.682Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-11T17:41:22.070Z multipath.conf variant recommended installed, multipathd reconfigured
+2026-12-11T17:41:23.284Z ready: 2 paths active, VM 100 running as PID 4987
+2026-12-11T17:41:23.873Z capture started: scenario all-paths-initiator-side pid 8529 args: --stop-when-settled
+2026-12-11T17:41:43.961Z link pve path-a (pve-node 52:54:00:15:01:20) down
+2026-12-11T17:41:43.981Z link pve path-b (pve-node 52:54:00:15:02:20) down
+2026-12-11T17:42:09.008Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-11T17:42:09.027Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-11T17:42:50.341Z capture stopped by itself
+2026-12-11T17:42:50.539Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-11T17:42:50.567Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-11T17:42:50.638Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-11T17:42:50.662Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-11T17:42:51.290Z fetched to /var/tmp/pvesan-lab/captures/20261211T174123Z-all-paths-initiator-side

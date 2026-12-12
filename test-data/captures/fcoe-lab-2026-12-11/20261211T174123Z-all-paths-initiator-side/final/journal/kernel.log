@@ -1,0 +1,17 @@
+2026-12-11T17:41:43.956549+00:00 pve001 kernel: host6: libfc: Link down on port (000120)
+2026-12-11T17:41:44.990562+00:00 pve001 kernel: host7: libfc: Link down on port (000220)
+2026-12-11T17:41:49.407386+00:00 pve001 kernel: sd 6:0:0:0: rejecting I/O to offline device
+2026-12-11T17:41:49.407721+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-11T17:41:49.407743+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-11T17:41:49.407767+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:16.
+2026-12-11T17:41:50.433741+00:00 pve001 kernel: sd 7:0:0:0: rejecting I/O to offline device
+2026-12-11T17:41:50.434183+00:00 pve001 kernel: I/O error, dev sda, sector 589056 op 0x1:(WRITE) flags 0xca00 phys_seg 16 prio class 2
+2026-12-11T17:41:50.434230+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:0.
+2026-12-11T17:41:50.443047+00:00 pve001 kernel: I/O error, dev sda, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-11T17:41:50.443159+00:00 pve001 kernel: I/O error, dev sda, sector 267408 op 0x1:(WRITE) flags 0xca00 phys_seg 1 prio class 2
+2026-12-11T17:42:09.005108+00:00 pve001 kernel: host6: libfc: Link up on port (000000)
+2026-12-11T17:42:09.021701+00:00 pve001 kernel: host7: libfc: Link up on port (000000)
+2026-12-11T17:42:09.519548+00:00 pve001 kernel: host6: Assigned Port ID 000120
+2026-12-11T17:42:09.566544+00:00 pve001 kernel: host7: Assigned Port ID 000220
+2026-12-11T17:42:28.254982+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:16.
+2026-12-11T17:42:28.255018+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:0.

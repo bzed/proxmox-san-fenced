@@ -1,0 +1,9 @@
+scenario: single-path
++36.825s fc rport-6:0-0: Online -> Blocked
++41.830s mpatha paths: 2 -> 1
++41.830s mpatha path sdb: dm_st=failed chk_st=faulty
++43.833s qemu 4987: S -> R
++44.835s qemu 4987: R -> S
++61.848s fc rport-6:0-0: Blocked -> Online
++83.826s mpatha paths: 1 -> 2
++83.826s mpatha path sdb: dm_st=active chk_st=ready

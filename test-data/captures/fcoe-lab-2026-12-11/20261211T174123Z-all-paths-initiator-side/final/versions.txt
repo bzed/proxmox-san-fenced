@@ -1,0 +1,4 @@
+lvm2 2.03.31-2+pmx1
+multipath-tools 0.11.1-2
+pve-manager 9.3.1
+qemu-server 9.2.24

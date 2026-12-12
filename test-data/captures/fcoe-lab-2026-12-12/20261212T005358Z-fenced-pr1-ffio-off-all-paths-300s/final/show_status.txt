@@ -1,0 +1,5 @@
+path checker states:
+up                  2
+
+paths: 2
+busy: False

@@ -1,0 +1,48 @@
+2026-12-12T00:43:38.132552+00:00 pve001 kernel: sd 7:0:0:0: rejecting I/O to offline device
+2026-12-12T00:43:38.132966+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 1
+2026-12-12T00:43:38.133085+00:00 pve001 kernel: I/O error, dev sdb, sector 602888 op 0x1:(WRITE) flags 0xca00 phys_seg 15 prio class 2
+2026-12-12T00:43:38.133203+00:00 pve001 kernel: I/O error, dev sdb, sector 3475448 op 0x1:(WRITE) flags 0xca00 phys_seg 1 prio class 2
+2026-12-12T00:43:38.133243+00:00 pve001 kernel: I/O error, dev sdb, sector 3475504 op 0x1:(WRITE) flags 0xca00 phys_seg 1 prio class 2
+2026-12-12T00:43:38.133260+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-12T00:43:38.133298+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:16.
+2026-12-12T00:43:38.133318+00:00 pve001 kernel: I/O error, dev sdb, sector 3475576 op 0x1:(WRITE) flags 0xca00 phys_seg 1 prio class 2
+2026-12-12T00:43:38.133344+00:00 pve001 kernel: I/O error, dev sdb, sector 3475696 op 0x1:(WRITE) flags 0xca00 phys_seg 2 prio class 2
+2026-12-12T00:43:38.133425+00:00 pve001 kernel: I/O error, dev sdb, sector 3475872 op 0x1:(WRITE) flags 0xca00 phys_seg 1 prio class 2
+2026-12-12T00:43:38.133453+00:00 pve001 kernel: I/O error, dev sdb, sector 3475968 op 0x1:(WRITE) flags 0xca00 phys_seg 1 prio class 2
+2026-12-12T00:43:38.133467+00:00 pve001 kernel: I/O error, dev sdb, sector 3476016 op 0x1:(WRITE) flags 0xca00 phys_seg 1 prio class 2
+2026-12-12T00:43:38.138381+00:00 pve001 kernel: sd 6:0:0:0: rejecting I/O to offline device
+2026-12-12T00:43:38.138594+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:0.
+2026-12-12T00:44:53.652076+00:00 pve001 kernel: blk_print_req_error: 46 callbacks suppressed
+2026-12-12T00:44:53.652129+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:44:53.652169+00:00 pve001 kernel: I/O error, dev dm-0, sector 3475472 op 0x1:(WRITE) flags 0x8800 phys_seg 1 prio class 2
+2026-12-12T00:44:53.652207+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:44:53.652227+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:44:53.652253+00:00 pve001 kernel: I/O error, dev dm-0, sector 3475424 op 0x1:(WRITE) flags 0x8800 phys_seg 1 prio class 2
+2026-12-12T00:44:53.652283+00:00 pve001 kernel: I/O error, dev dm-0, sector 3475848 op 0x1:(WRITE) flags 0x8800 phys_seg 1 prio class 2
+2026-12-12T00:44:53.652298+00:00 pve001 kernel: I/O error, dev dm-0, sector 3475896 op 0x1:(WRITE) flags 0x8800 phys_seg 1 prio class 2
+2026-12-12T00:44:53.652334+00:00 pve001 kernel: I/O error, dev dm-0, sector 3475992 op 0x1:(WRITE) flags 0x8800 phys_seg 1 prio class 2
+2026-12-12T00:44:53.662467+00:00 pve001 kernel: I/O error, dev dm-0, sector 3476064 op 0x1:(WRITE) flags 0x8800 phys_seg 1 prio class 2
+2026-12-12T00:44:53.662503+00:00 pve001 kernel: I/O error, dev dm-0, sector 2262432 op 0x0:(READ) flags 0x0 phys_seg 26 prio class 2
+2026-12-12T00:44:54.934957+00:00 pve001 kernel:  rport-7:0-0: blocked FC remote port time out: removing target and saving binding
+2026-12-12T00:44:54.935060+00:00 pve001 kernel:  rport-6:0-0: blocked FC remote port time out: removing target and saving binding
+2026-12-12T00:44:54.950815+00:00 pve001 kernel: sd 6:0:0:0: [sda] Synchronizing SCSI cache
+2026-12-12T00:44:54.950989+00:00 pve001 kernel: sd 6:0:0:0: [sda] Synchronize Cache(10) failed: Result: hostbyte=DID_NO_CONNECT driverbyte=DRIVER_OK
+2026-12-12T00:44:54.951053+00:00 pve001 kernel: sd 7:0:0:0: [sdb] Synchronizing SCSI cache
+2026-12-12T00:44:54.951121+00:00 pve001 kernel: sd 7:0:0:0: [sdb] Synchronize Cache(10) failed: Result: hostbyte=DID_NO_CONNECT driverbyte=DRIVER_OK
+2026-12-12T00:44:54.970817+00:00 pve001 kernel: scsi 7:0:0:0: alua: Detached
+2026-12-12T00:44:54.970891+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:0.
+2026-12-12T00:44:54.979786+00:00 pve001 kernel: scsi 6:0:0:0: alua: Detached
+2026-12-12T00:45:00.541371+00:00 pve001 kernel: vmbr0: port 2(tap100i0) entered disabled state
+2026-12-12T00:45:00.541473+00:00 pve001 kernel: tap100i0 (unregistering): left allmulticast mode
+2026-12-12T00:45:00.541504+00:00 pve001 kernel: vmbr0: port 2(tap100i0) entered disabled state
+2026-12-12T00:45:00.544654+00:00 pve001 kernel: blk_print_req_error: 606 callbacks suppressed
+2026-12-12T00:45:00.544700+00:00 pve001 kernel: I/O error, dev dm-0, sector 2048 op 0x0:(READ) flags 0x80700 phys_seg 1 prio class 2
+2026-12-12T00:45:00.544748+00:00 pve001 kernel: I/O error, dev dm-0, sector 2048 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 2
+2026-12-12T00:45:00.544762+00:00 pve001 kernel: Buffer I/O error on dev dm-1, logical block 0, async page read
+2026-12-12T00:45:01.071396+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:45:03.260421+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:45:03.260528+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:45:05.829390+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:45:05.860382+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:45:08.259384+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2
+2026-12-12T00:45:08.259498+00:00 pve001 kernel: I/O error, dev dm-0, sector 0 op 0x0:(READ) flags 0x0 phys_seg 32 prio class 2

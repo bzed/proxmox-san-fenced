@@ -1,0 +1,1 @@
+[{"content":"iso,vztmpl,snippets,backup,images","digest":"640c6230297673d4ab2e05044be9ed18c5ee8d3f","path":"/var/lib/vz","prune-backups":"keep-all=1","storage":"local","type":"dir"},{"content":"rootdir,images","digest":"640c6230297673d4ab2e05044be9ed18c5ee8d3f","shared":0,"storage":"san-storage-01","type":"lvm","vgname":"vg-san-01"}]

@@ -1,0 +1,4 @@
+/sys/class/fc_host/host6/port_state Online
+/sys/class/fc_host/host7/port_state Online
+/sys/class/fc_remote_ports/rport-6:0-0/port_state Not Present
+/sys/class/fc_remote_ports/rport-7:0-0/port_state Not Present
