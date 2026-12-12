@@ -788,4 +788,95 @@ mod tests {
         );
         assert_eq!(core.map_states()["mpatha"], "failing");
     }
+
+    #[test]
+    fn vanished_fenced_map_is_forgotten_and_a_reappearing_one_only_warns() {
+        let mut core = FencingCore::new(opts());
+        assert_eq!(
+            core.step(31_400, &Observation::Discovery(Ok(discovery()))),
+            Vec::new()
+        );
+        for poll in 1..7 {
+            core.step(
+                36_400 + (poll - 1) * 5_000,
+                &Observation::Maps(Ok(reply("mpatha"))),
+            );
+        }
+        for (vmid, pid) in [(100, 1000), (101, 1010)] {
+            core.step(
+                62_400,
+                &Observation::Liveness {
+                    vmid,
+                    pid,
+                    state: Liveness::Gone,
+                },
+            );
+        }
+        assert_eq!(core.map_states()["mpatha"], "fenced");
+
+        // The map disappears from a successful reply (the LUN was removed
+        // after the fencing): the phase is dropped and the CRITICAL issue
+        // cleared, with a WARNING log line.
+        assert_eq!(
+            core.step(
+                70_000,
+                &Observation::Maps(Ok(reply_dead(&[])[1..].to_vec()))
+            ),
+            vec![
+                Action::ClearIssue {
+                    key: "map_mpatha".to_string(),
+                },
+                Action::Log {
+                    level: IssueLevel::Warning,
+                    message: "map mpatha vanished from multipathd after fencing; forgetting it"
+                        .to_string(),
+                },
+            ]
+        );
+        assert!(!core.map_states().contains_key("mpatha"));
+
+        // The map comes back dead: its VMs were killed already, so the
+        // episode finds no protected VM and only warns.
+        for poll in 1..6 {
+            assert_eq!(
+                core.step(
+                    75_000 + (poll - 1) * 5_000,
+                    &Observation::Maps(Ok(reply("mpatha")))
+                ),
+                Vec::new()
+            );
+        }
+        assert_eq!(
+            core.step(95_000, &Observation::Maps(Ok(reply("mpatha")))),
+            vec![Action::SetIssue {
+                key: "map_mpatha".to_string(),
+                level: IssueLevel::Warning,
+                message: "map mpatha dead, no protected VMs".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn vanished_escalated_map_is_forgotten() {
+        let mut core = FencingCore::new(opts());
+        core.map_phases
+            .insert("mpatha".to_string(), MapPhase::Escalated);
+        assert_eq!(
+            core.step(
+                70_000,
+                &Observation::Maps(Ok(reply_dead(&[])[1..].to_vec()))
+            ),
+            vec![
+                Action::ClearIssue {
+                    key: "map_mpatha".to_string(),
+                },
+                Action::Log {
+                    level: IssueLevel::Warning,
+                    message: "map mpatha vanished from multipathd after fencing; forgetting it"
+                        .to_string(),
+                },
+            ]
+        );
+        assert!(!core.map_states().contains_key("mpatha"));
+    }
 }

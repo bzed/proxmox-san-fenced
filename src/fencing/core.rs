@@ -286,40 +286,46 @@ impl FencingCore {
             );
             self.apply_trigger(name, event, next, now_ms, &mut actions);
         }
-        // A map that vanished from a successful reply, whose episode already
-        // fired (the WARNING went out) and whose group has no known protected
-        // VM, leaves the state machine: the forgotten map must not accumulate
-        // state, and its issue is cleared because the condition is gone.
-        let forgotten: Vec<String> = self
+        // A map that vanished from a successful reply leaves the state
+        // machine when nothing is left to wait for: its episode already fired
+        // (the WARNING went out) and its group has no known protected VM, or
+        // its VMs were already fenced or escalated. The forgotten map must
+        // not accumulate state, and its issue is cleared because the
+        // condition is gone. A `Killing` map stays until its episode
+        // completes; a `Failing` map that did not fire yet keeps counting.
+        let forgotten: Vec<(String, bool)> = self
             .map_phases
             .iter()
-            .filter_map(|(name, phase)| {
-                let fired = matches!(
-                    phase,
-                    MapPhase::Failing {
-                        kill_fired: true,
-                        ..
-                    }
-                );
-                let absent = !maps.iter().any(|map| map.name == *name);
-                let unused = self
+            .filter(|(name, _)| !maps.iter().any(|map| map.name == **name))
+            .filter_map(|(name, phase)| match phase {
+                MapPhase::Failing {
+                    kill_fired: true, ..
+                } if self
                     .killers
                     .plan(name, self.last_discovery.as_ref())
-                    .is_empty();
-                if fired && absent && unused {
-                    Some(name.clone())
-                } else {
-                    None
+                    .is_empty() =>
+                {
+                    Some((name.clone(), false))
                 }
+                MapPhase::Fenced | MapPhase::Escalated => Some((name.clone(), true)),
+                MapPhase::Healthy | MapPhase::Failing { .. } | MapPhase::Killing { .. } => None,
             })
             .collect();
-        for name in forgotten {
+        for (name, after_fencing) in forgotten {
             self.map_phases.remove(&name);
             self.pending_fires.remove(&name);
             self.map_configs.forget(&name);
             actions.push(Action::ClearIssue {
                 key: format!("map_{name}"),
             });
+            if after_fencing {
+                actions.push(Action::Log {
+                    level: IssueLevel::Warning,
+                    message: format!(
+                        "map {name} vanished from multipathd after fencing; forgetting it"
+                    ),
+                });
+            }
         }
         self.liveness_checks(&killing_before, now_ms, &mut actions);
         actions
