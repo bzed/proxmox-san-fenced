@@ -1,3 +1,36 @@
+pve-san-fenced (0.5.0) unstable; urgency=medium
+
+  * Detect the transport of a map from the sysfs slave symlinks
+    (rport-* is FC, session<N> is iSCSI); before, every real map was
+    treated as an unknown transport
+  * Read the runtime transport timeouts from sysfs (FC rport
+    port_state, dev_loss_tmo and fast_io_fail_tmo; iSCSI recovery_tmo,
+    ping_tmo and recv_tmo) and record them in the config records
+    (additive field, recording format version unchanged)
+  * Config policy judges what decides fencing: FC fast_io_fail_tmo off
+    (also when multipathd switched it off because it is not below the
+    effective dev_loss_tmo) is CRITICAL; iSCSI recovery_tmo off is
+    CRITICAL, recovery_tmo above 30 s and a disabled NOP-Out are
+    WARNINGs. dev_loss_tmo is no longer judged: multipathd raises it
+    itself and infinity is harmless while fast_io_fail_tmo is active
+    (one Info log line per map)
+  * Retain the multipathd config per map: a map without paths
+    (vend/prod "##"), a failed config query or an empty reply no longer
+    replaces the config; this fixes an escalation to the SysRq reset
+    (NoQueueTime) that a second failed multipathd poll could cause
+  * Forget Fenced and Escalated maps that vanish from multipathd and
+    clear their CRITICAL issue
+  * Fix the retry countdown when polling_interval is not configured: it
+    uses multipathd's default of 5 s instead of the daemon's poll
+    interval in milliseconds
+  * Capture replay converts FCoE captures to the FC transport with the
+    captured rport timeouts
+  * Document that paths fail through fast_io_fail_tmo, the iSCSI NOP-Out
+    and recovery_tmo, not through dev_loss_tmo
+  * Bump every workspace crate to 0.5.0
+
+ -- Bernd Zeimetz <bernd@bzed.de>  Sat, 12 Dec 2026 12:00:00 +0200
+
 pve-san-fenced (0.4.0) unstable; urgency=medium
 
   * VM-level fencing: the daemon now decides per multipath map which

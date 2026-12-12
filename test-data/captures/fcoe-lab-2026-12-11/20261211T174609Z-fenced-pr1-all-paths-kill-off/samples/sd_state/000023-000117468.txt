@@ -1,0 +1,2 @@
+/sys/block/sda/device/state transport-offline
+/sys/block/sdb/device/state ERROR No such file or directory (os error 2)

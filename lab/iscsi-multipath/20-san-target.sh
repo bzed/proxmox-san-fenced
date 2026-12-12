@@ -1,6 +1,9 @@
 #!/bin/bash
 # Create the san-target VM (Debian 13, UEFI) with a second disk as LUN and
-# configure LIO. Idempotent: existing volumes and domain are kept.
+# configure LIO: always the iSCSI target, with SAN_TRANSPORT=fcoe also the
+# tcm_fc FCoE target (MTU of the SAN NICs, fcoe-utils, VN2VN ports, ACLs for
+# the WWPNs the PVE node gets). Idempotent: existing volumes and domain are
+# kept.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
@@ -49,3 +52,9 @@ run_guest target target-lio.sh \
     "TARGET_IQN=$TARGET_IQN" "INITIATOR_IQN=$INITIATOR_IQN" \
     "PORTAL_A=$TARGET_IP_A" "PORTAL_B=$TARGET_IP_B" LUN_DEV=/dev/vdb
 log "san-target ready: $TARGET_IQN on $TARGET_IP_A:3260 and $TARGET_IP_B:3260"
+if [[ $SAN_TRANSPORT == fcoe ]]; then
+    run_guest target san-mtu.sh KIND=target "MTU=$SAN_MTU"
+    run_guest target fcoe-vn2vn.sh ACTION=up
+    run_guest target target-fcoe.sh LUN_DEV=/dev/vdb "INITIATOR_WWPNS=$(initiator_wwpn a) $(initiator_wwpn b)"
+    log "san-target ready for FCoE (VN2VN) on sana0 and sanb0, MTU $SAN_MTU"
+fi

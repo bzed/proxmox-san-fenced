@@ -100,8 +100,11 @@ The status check exits with one of the following standard Nagios/Icinga codes:
 * **Possible Reasons**:
   * `no_path_retry fail` or `0`: the VMs get I/O errors before they are killed.
   * `no_path_retry queue` configured but not active yet (the runtime shows a different state, the config was not reloaded).
-  * `dev_loss_tmo infinity` or above 600 s on a non-iSCSI map: the path devices are not removed in time. (iSCSI maps are exempt: `multipathd` ignores `dev_loss_tmo` there.)
-  * `fast_io_fail_tmo` not a low numeric value, or not lower than a numeric `dev_loss_tmo`.
+  * CRITICAL, FC: `fast_io_fail_tmo is off on <rports>`: the paths never fail while the link is down and nothing is fenced until `dev_loss_tmo` expires. `off` is configured, or the value is not below the effective `dev_loss_tmo` and `multipathd` switched it off (the message says so). Set `fast_io_fail_tmo 5`.
+  * CRITICAL, iSCSI: `recovery_tmo is off on <sessions>`: the paths never fail while the target is unreachable.
+  * WARNING, iSCSI: `recovery_tmo <n>s on <sessions>: paths fail late` (above 30 s), or `iSCSI NOP-Out disabled on <sessions>` (`ping_tmo` or `recv_tmo` 0): slow path failure detection.
+  * WARNING, other transports: `fast_io_fail_tmo` missing or not numeric, or not below the effective `dev_loss_tmo`.
+  * `dev_loss_tmo infinity` with an active `fast_io_fail_tmo` is no finding: `multipathd` raises `dev_loss_tmo` itself (and some hwtable entries use infinity), the dead path devices are merely never removed. The daemon logs one Info line per map.
   * `queue_without_daemon yes`: the kernel queues I/O forever if `multipathd` dies.
 * **Solutions**:
   1. Edit `/etc/multipath.conf` and update the `defaults` or `devices` section as described in the README's "Recommended Multipath Configuration".
@@ -110,6 +113,7 @@ The status check exits with one of the following standard Nagios/Icinga codes:
      systemctl reload multipathd
      ```
   3. The issue clears automatically once the settings are corrected in `multipathd`.
+* **Note**: The daemon never refuses to start because of a config value (a stopped daemon fences nothing); the findings are continuous per-map status issues. When a map loses all its paths the daemon keeps the config it read before.
 
 ---
 
@@ -134,7 +138,7 @@ The status check exits with one of the following standard Nagios/Icinga codes:
 ---
 
 ### 7. CRITICAL - map <name> dead, VMs <ids> killed
-* **Meaning**: A monitored multipath map lost all its paths and the daemon fenced the affected VMs: the QEMU processes of the protected VMs on that map (and any member of a spanned group) were SIGKILLed, guarded by the process start time against PID reuse. The daemon verifies every killed process is gone; if one stays alive (or a zombie) after the kill timeout, or the map queues I/O forever, the fencing escalates to the SysRq reset. The status stays CRITICAL until the map reports an active path again.
+* **Meaning**: A monitored multipath map lost all its paths and the daemon fenced the affected VMs: the QEMU processes of the protected VMs on that map (and any member of a spanned group) were SIGKILLed, guarded by the process start time against PID reuse. The daemon verifies every killed process is gone; if one stays alive (or a zombie) after the kill timeout, or the map queues I/O forever, the fencing escalates to the SysRq reset. The status stays CRITICAL until the map reports an active path again, or until the map disappears from `multipathd` after the fencing (an unused map is flushed once its last path device is removed): the daemon then forgets the map, clears the issue and logs `map <name> vanished from multipathd after fencing; forgetting it`.
 * **Possible Reasons**:
   * Total connection loss to the storage array (e.g. host-bus adapter failure, storage target failure, or SAN fabric disruption).
 * **Solutions**:

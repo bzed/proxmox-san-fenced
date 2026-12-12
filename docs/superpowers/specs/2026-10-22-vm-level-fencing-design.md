@@ -32,7 +32,8 @@ cannot be verified to have worked.
 - Configurations that queue I/O forever are rejected, because no kill can
   ever succeed on them.
 - The wrong `dev_loss_tmo infinity` recommendation is removed everywhere;
-  `dev_loss_tmo` goes back to its default.
+  `dev_loss_tmo` goes back to its default. (multipathd raises it itself and
+  tolerates infinity while `fast_io_fail_tmo` is active, see Config policy.)
 - The fencing decisions are made by a pure decision core, so recordings of
   real incidents can be replayed exactly as regression tests (see the
   companion design).
@@ -54,8 +55,10 @@ cannot be verified to have worked.
   "settling" phase, the settle time limit and `--health-timeout`.
 - VMs on storage other than thick LVM on multipath (see "Which VMs are
   protected"). They are reported, never killed.
-- Transport-specific timeout handling. The decisions use only multipathd's
-  view, which is the same for FC and iSCSI (see Background).
+- Transport-specific timeout handling in the decisions. The fencing
+  decisions use only multipathd's view, which is the same for FC and iSCSI
+  (see Background); only the config policy looks at the transport timeouts
+  (see Config policy).
 
 ## Anti-goals (failure even if it "works")
 
@@ -87,21 +90,37 @@ From upstream `multipath.conf(5)` and the captures in
    exit after `SIGKILL`: killed at `off`, QEMU was gone after 0.5 s.
    Killed while queueing (`no_path_retry queue`), it stayed a zombie for
    145 s, until the paths returned.
-3. **Removal.** FC: `dev_loss_tmo` after the link loss the `sdX` path
-   devices are removed; the dm map stays while it is held open (by QEMU)
-   and can be flushed after the kill. iSCSI: multipathd ignores
-   `dev_loss_tmo` ("ignoring dev_loss_tmo on iSCSI"), the devices stay
-   `transport-offline` until a logout, so maps never vanish.
+3. **Removal.** FC: the `dev_loss_tmo` timer runs per rport from the
+   moment it is `Blocked`; when it expires the `sdX` path devices are
+   removed. The paths already failed earlier, through `fast_io_fail_tmo`
+   (step 1), not through `dev_loss_tmo`. After the last path device is
+   removed multipathd disables queueing; a map that is still held open
+   (by QEMU) stays with `path_groups: []`, `vend`/`prod` `"##"` and
+   `features "0"`, an unused map is flushed and vanishes from the reply.
+   iSCSI: multipathd ignores `dev_loss_tmo` ("ignoring dev_loss_tmo on
+   iSCSI"), the devices stay `transport-offline` until a logout, so maps
+   never vanish.
 
-Steps 2 and 3 can happen in either order on FC, and the design does not
-depend on it. The existing FC capture `paths_disappear_failing.json` shows
-0 paths with `"67 sec"` left; `is_map_dead` already treats a pathless map
-as dead. The production FC installation runs with a **low `dev_loss_tmo`
-and a low `no_path_retry`**, so on a default Proxmox VE installation `vgs`
-returns at some point by itself. Because the kill follows the runtime
-`queueing` field, every order is handled, and no explicit `dev_loss_tmo`
-is recommended any more. With `dev_loss_tmo infinity` step 3 never
-happens on FC, which is why that old recommendation was wrong.
+Queueing (step 2) starts at the last path failure while the `dev_loss_tmo`
+timer (step 3) started at the link loss, so the path devices can be removed
+before the queueing ends; the design does not depend on the order. The
+existing FC capture `paths_disappear_failing.json` shows 0 paths with
+`"67 sec"` left; `is_map_dead` treats a pathless map as dead.
+
+multipathd also decides the effective timeouts (`sysfs_set_rport_tmo`): a
+numeric `no_path_retry` N raises `dev_loss_tmo` to at least `t + t/60 + 5`
+with `t = N * polling_interval` (lab: 81 s for 15, 66 s for 12), `queue`
+gives infinity, and a `fast_io_fail_tmo` that is not below the effective
+`dev_loss_tmo` is switched off. A `dev_loss_tmo` of infinity (hwtable
+entries of some arrays use it) is harmless while `fast_io_fail_tmo` is
+active: the paths fail, queueing ends, `vgs` returns because the queueing
+ended, and only the dead path devices are never removed (lab scenario 22).
+What breaks fencing is `fast_io_fail_tmo off`: the paths never fail during
+an outage, `vgs` hangs and nothing is fenced (lab scenario 23). On iSCSI
+disabling the NOP-Out probes (`ping_tmo`/`recv_tmo` 0) only delays the
+detection, from 15 s to 33 s in the lab (scenario 24). Because the kill
+follows the runtime `queueing` field, every order is handled, and no
+explicit `dev_loss_tmo` is recommended.
 
 Note on today's fencer (`Fencer::update_with_maps` in `src/lib.rs`): it
 fires only when *all* active LUN groups failed (or one member of a spanned
@@ -343,12 +362,30 @@ decides:
 - `no_path_retry fail` / `0`: supported (queue time 0, VMs see I/O errors
   immediately, the kill follows after the debounce). Status WARNING
   noting that VMs get I/O errors before they are killed.
-- `dev_loss_tmo`: unset or any numeric value is fine. The old rules
-  ("infinity or >= fencing time + 60", "greater than queue time") are
-  removed. `infinity`, or a value above 600 s: WARNING (FC paths are not
-  removed in time). Not checked for iSCSI maps, where multipathd ignores it.
-- `fast_io_fail_tmo`: unchanged checks (numeric, lower than
-  `dev_loss_tmo` when that is numeric).
+- `dev_loss_tmo` is not judged: unset, numeric or infinity is fine,
+  because multipathd raises it itself. With `dev_loss_tmo` infinity and an
+  active `fast_io_fail_tmo` the core logs one Info line per map
+  (`dead path devices are never removed (harmless while fast_io_fail_tmo is
+  active)`) and raises no issue.
+- Transport timeouts, judged per map from the runtime sysfs values read via
+  the slave symlinks (`rport-*` FC, `session<N>` iSCSI) and, without runtime
+  data, from the effective values computed from the config:
+  - FC: `fast_io_fail_tmo` off (configured, or switched off by multipathd
+    because it is not below the effective `dev_loss_tmo`): **CRITICAL**
+    (paths never fail while the link is down, no fencing until
+    `dev_loss_tmo` expires).
+  - iSCSI: `recovery_tmo` off or negative: CRITICAL; `recovery_tmo` above
+    30 s: WARNING; NOP-Out disabled (`ping_tmo` or `recv_tmo` 0): WARNING.
+  - Other transports: `fast_io_fail_tmo` missing, non-numeric or not below
+    the effective `dev_loss_tmo`: WARNING.
+- The daemon never refuses to start because of a config value: a stopped
+  daemon fences nothing, and the values are per map and change at runtime.
+  All findings are continuous per-map status issues.
+- The core retains the config per map: a poll that cannot identify the map
+  (`vend`/`prod` `"##"` of a map without paths, a failed config query, an
+  empty reply) keeps the previous config, transport and timeouts. A map in
+  `Fenced` or `Escalated` that vanishes from a successful reply is
+  forgotten (CRITICAL issue cleared, WARNING logged).
 - `queue_without_daemon yes`: WARNING (queues forever if multipathd dies).
 - Config entries belong in a `devices` entry (or `overrides`) when the
   array has a built-in hwtable entry: the hwtable entry beats `defaults`
@@ -437,8 +474,13 @@ captured:
   the next lab or FC run records it. Until then the discovery tests use a
   storage list written to match the lab run's IDs (`san-storage-01` → VG
   `vg-san-01`, anonymized names as in the capture).
-- FC: effective `fc_remote_ports` timeouts and a map flushed after
-  `dev_loss_tmo` with a kill. To be recorded on the production SAN.
+- FC: the effective `fc_remote_ports` timeouts are recorded by the FCoE lab
+  captures (`captures/fcoe-lab-2026-12-11/`, 66/5 and 81/5) and checked
+  against the computed values by a test. Still missing: a map flushed after
+  `dev_loss_tmo` with a kill on a production SAN.
+- The slave symlinks of `block/<dm>/slaves/*` and the `class/iscsi_*`
+  attributes: the captures flatten the former and the iSCSI captures lack
+  the latter (see `ERRATA.md`); generated trees cover them.
 - HA/pvestatd reaction after a kill on a cluster (the lab has no HA).
 
 ## Constraints (from AGENTS.md)

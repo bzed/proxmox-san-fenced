@@ -12,7 +12,10 @@
 //! completion), the discovery handling in [`super::discovery`] (storing the
 //! last successful discovery and re-arming the recorded events). This file
 //! keeps the observation dispatch, the map-phase bookkeeping of the successful
-//! polls and the config policy issues.
+//! polls and the config policy issues. The merged multipathd configs are
+//! retained per map by [`super::config_store`]: a degraded poll (a map with
+//! `vend`/`prod` `"##"`, a failed config query) never replaces a good config,
+//! and a map's config is forgotten together with its phase.
 //!
 //! # Invariants
 //!
@@ -33,8 +36,11 @@
 //!   and fires when a later discovery reveals a protected VM.
 //! - A map that vanished from a successful `Maps` reply, whose episode
 //!   already fired (WARNING issued) and whose group has no known protected
-//!   VM, leaves the state machine: its phase and pending event are dropped
-//!   and its issue cleared, so forgotten maps do not accumulate state.
+//!   VM, leaves the state machine: its phase, pending event and retained
+//!   config are dropped and its issue cleared, so forgotten maps do not
+//!   accumulate state. The same holds for a `Fenced` or `Escalated` map (an
+//!   unused or flushed map vanishes from multipathd), with a WARNING log
+//!   line; a `Killing` map stays until its episode completes.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -50,14 +56,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use libpve_san::Discovery;
 
+use super::config_store::ConfigStore;
 use super::kills::KillTracker;
 use super::map::MultipathMap;
 use super::pid_watch::PidWatch;
 use super::policy;
 use super::trigger::{next_phase, MapPhase, PendingFire};
-use super::types::{
-    Action, CoreOptions, IssueLevel, KillOutcome, Liveness, MapConfig, Observation,
-};
+use super::types::{Action, CoreOptions, IssueLevel, KillOutcome, Liveness, Observation};
 
 /// The pure decision core of the SAN fencer.
 ///
@@ -69,8 +74,8 @@ pub struct FencingCore {
     pub(super) opts: CoreOptions,
     /// The phase of every monitored map, keyed by map name.
     pub(super) map_phases: BTreeMap<String, MapPhase>,
-    /// The last merged multipathd config, keyed by map name.
-    map_configs: BTreeMap<String, MapConfig>,
+    /// The retained merged multipathd config, keyed by map name.
+    map_configs: ConfigStore,
     /// The last successful `show maps json` reply, keyed by map name; the
     /// config policy evaluates the runtime queueing state against it.
     last_maps: BTreeMap<String, MultipathMap>,
@@ -91,6 +96,9 @@ pub struct FencingCore {
     /// (`config_<name>`); the diff against the new evaluation drives the
     /// SetIssue/ClearIssue actions.
     config_issues: BTreeMap<String, (IssueLevel, String)>,
+    /// The maps whose harmless `dev_loss_tmo` infinity was already logged;
+    /// the Info line is emitted when a map enters the set.
+    infinity_logged: BTreeSet<String>,
     /// The discovery warnings currently reported, keyed by issue key
     /// (`unprotected_<vmid>`).
     pub(super) unprotected: BTreeMap<String, String>,
@@ -106,7 +114,7 @@ impl FencingCore {
         Self {
             opts,
             map_phases: BTreeMap::new(),
-            map_configs: BTreeMap::new(),
+            map_configs: ConfigStore::default(),
             last_maps: BTreeMap::new(),
             last_discovery: None,
             killers: KillTracker::default(),
@@ -114,6 +122,7 @@ impl FencingCore {
             escalation_fired: false,
             pid_watch: PidWatch::new(),
             config_issues: BTreeMap::new(),
+            infinity_logged: BTreeSet::new(),
             unprotected: BTreeMap::new(),
             multipathd_down: false,
         }
@@ -179,7 +188,7 @@ impl FencingCore {
                 actions
             }
             Observation::Config(configs) => {
-                self.map_configs = configs.clone();
+                self.map_configs.update(configs, &self.last_maps);
                 self.config_issue_actions()
             }
             Observation::Discovery(Ok(discovery)) => self.step_discovery(now_ms, discovery),
@@ -283,39 +292,46 @@ impl FencingCore {
             );
             self.apply_trigger(name, event, next, now_ms, &mut actions);
         }
-        // A map that vanished from a successful reply, whose episode already
-        // fired (the WARNING went out) and whose group has no known protected
-        // VM, leaves the state machine: the forgotten map must not accumulate
-        // state, and its issue is cleared because the condition is gone.
-        let forgotten: Vec<String> = self
+        // A map that vanished from a successful reply leaves the state
+        // machine when nothing is left to wait for: its episode already fired
+        // (the WARNING went out) and its group has no known protected VM, or
+        // its VMs were already fenced or escalated. The forgotten map must
+        // not accumulate state, and its issue is cleared because the
+        // condition is gone. A `Killing` map stays until its episode
+        // completes; a `Failing` map that did not fire yet keeps counting.
+        let forgotten: Vec<(String, bool)> = self
             .map_phases
             .iter()
-            .filter_map(|(name, phase)| {
-                let fired = matches!(
-                    phase,
-                    MapPhase::Failing {
-                        kill_fired: true,
-                        ..
-                    }
-                );
-                let absent = !maps.iter().any(|map| map.name == *name);
-                let unused = self
+            .filter(|(name, _)| !maps.iter().any(|map| map.name == **name))
+            .filter_map(|(name, phase)| match phase {
+                MapPhase::Failing {
+                    kill_fired: true, ..
+                } if self
                     .killers
                     .plan(name, self.last_discovery.as_ref())
-                    .is_empty();
-                if fired && absent && unused {
-                    Some(name.clone())
-                } else {
-                    None
+                    .is_empty() =>
+                {
+                    Some((name.clone(), false))
                 }
+                MapPhase::Fenced | MapPhase::Escalated => Some((name.clone(), true)),
+                MapPhase::Healthy | MapPhase::Failing { .. } | MapPhase::Killing { .. } => None,
             })
             .collect();
-        for name in forgotten {
+        for (name, after_fencing) in forgotten {
             self.map_phases.remove(&name);
             self.pending_fires.remove(&name);
+            self.map_configs.forget(&name);
             actions.push(Action::ClearIssue {
                 key: format!("map_{name}"),
             });
+            if after_fencing {
+                actions.push(Action::Log {
+                    level: IssueLevel::Warning,
+                    message: format!(
+                        "map {name} vanished from multipathd after fencing; forgetting it"
+                    ),
+                });
+            }
         }
         self.liveness_checks(&killing_before, now_ms, &mut actions);
         actions
@@ -328,7 +344,7 @@ impl FencingCore {
     fn config_issue_actions(&mut self) -> Vec<Action> {
         let mut actions = Vec::new();
         let mut issues: BTreeMap<String, (IssueLevel, String)> = BTreeMap::new();
-        for (name, config) in &self.map_configs {
+        for (name, config) in self.map_configs.iter() {
             if let Some(issue) = policy::map_policy_issue(self.last_maps.get(name), config) {
                 issues.insert(format!("config_{name}"), (issue.level, issue.message));
             }
@@ -348,6 +364,21 @@ impl FencingCore {
             }
         }
         self.config_issues = issues;
+        let infinite: BTreeSet<String> = self
+            .map_configs
+            .iter()
+            .filter(|(_, config)| policy::dev_loss_infinite_but_harmless(config))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in infinite.difference(&self.infinity_logged) {
+            actions.push(Action::Log {
+                level: IssueLevel::Info,
+                message: format!(
+                    "map {name}: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)"
+                ),
+            });
+        }
+        self.infinity_logged = infinite;
         actions
     }
 }
@@ -358,7 +389,7 @@ mod tests {
     use crate::fencing::testutil::{
         config1, discovery, discovery_100, map, opts, pid_listing, reply, reply_dead, reply_with,
     };
-    use crate::fencing::Transport;
+    use crate::fencing::{PathTimeouts, Transport};
     use libpve_san::QemuProcess;
 
     #[test]
@@ -673,6 +704,100 @@ mod tests {
     }
 
     #[test]
+    fn empty_config_while_multipathd_down_keeps_the_config_deadline() {
+        // The driver feeds `Config({})` after every failed poll (no maps, no
+        // config text): the retained config must keep deciding the kill, the
+        // map must not escalate for a missing queue time.
+        let mut core = FencingCore::new(opts());
+        let mut config = config1("mpatha", Some("12"));
+        config.get_mut("mpatha").unwrap().polling_interval_s = Some(5);
+        assert_eq!(core.step(30_000, &Observation::Config(config)), Vec::new());
+        assert_eq!(
+            core.step(31_000, &Observation::Discovery(Ok(discovery_100()))),
+            Vec::new()
+        );
+        let dead_unknown: Vec<MultipathMap> = ["mpatha", "mpathb", "mpathc"]
+            .iter()
+            .map(|name| map(name, None, *name != "mpatha"))
+            .collect();
+        assert_eq!(
+            core.step(35_000, &Observation::Maps(Ok(dead_unknown))),
+            Vec::new()
+        );
+        for t in (40_000..100_000).step_by(5_000) {
+            let down = core.step(t, &Observation::Maps(Err("connection refused".to_string())));
+            if t == 40_000 {
+                assert_eq!(
+                    down,
+                    vec![Action::SetIssue {
+                        key: "multipathd".to_string(),
+                        level: IssueLevel::Critical,
+                        message: "multipathd unreachable: connection refused".to_string(),
+                    }]
+                );
+            } else {
+                assert_eq!(down, Vec::new(), "no action at {t}");
+            }
+            assert_eq!(
+                core.step(t, &Observation::Config(BTreeMap::new())),
+                Vec::new(),
+                "an empty config at {t} changes nothing"
+            );
+        }
+        assert_eq!(
+            core.step(
+                100_000,
+                &Observation::Maps(Err("connection refused".to_string()))
+            ),
+            vec![Action::Kill {
+                vmid: 100,
+                process: QemuProcess {
+                    pid: 1000,
+                    start_time: 100,
+                },
+                map: "mpatha".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn vanished_failing_map_keeps_its_config() {
+        let mut core = FencingCore::new(opts());
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
+        let issue = Action::SetIssue {
+            key: "config_mpatha".to_string(),
+            level: IssueLevel::Warning,
+            message: "map mpatha: no_path_retry fail: VMs get I/O errors before they are killed"
+                .to_string(),
+        };
+        assert_eq!(
+            core.step(
+                31_000,
+                &Observation::Config(config1("mpatha", Some("fail")))
+            ),
+            vec![issue.clone()]
+        );
+        // The map is dead (Failing), then disappears from the reply: its
+        // config, and with it the policy issue, stays.
+        assert_eq!(
+            core.step(35_000, &Observation::Maps(Ok(reply("mpatha")))),
+            Vec::new()
+        );
+        let vanished: Vec<MultipathMap> = reply("mpatha").into_iter().skip(1).collect();
+        assert_eq!(
+            core.step(40_000, &Observation::Maps(Ok(vanished))),
+            Vec::new()
+        );
+        assert_eq!(
+            core.step(41_000, &Observation::Config(BTreeMap::new())),
+            Vec::new()
+        );
+    }
+
+    #[test]
     fn config_queue_not_active_warns() {
         let mut core = FencingCore::new(opts());
         // The runtime shows a numeric countdown (not queueing forever).
@@ -736,17 +861,50 @@ mod tests {
     }
 
     #[test]
-    fn dev_loss_infinity_warns_on_fc() {
+    fn dev_loss_infinity_on_fc_logs_once_without_issue() {
         let mut core = FencingCore::new(opts());
         let mut config = config1("mpatha", None);
         config.get_mut("mpatha").unwrap().dev_loss_tmo = Some("infinity".to_string());
         config.get_mut("mpatha").unwrap().transport = Transport::Fc;
+        // fast_io_fail_tmo 5 is active: no issue, one Info line.
+        assert_eq!(
+            core.step(31_000, &Observation::Config(config.clone())),
+            vec![Action::Log {
+                level: IssueLevel::Info,
+                message: "map mpatha: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)".to_string(),
+            }]
+        );
+        // Not repeated while the condition stays.
+        assert_eq!(
+            core.step(36_000, &Observation::Config(config.clone())),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn fc_fast_io_fail_off_is_critical_from_the_first_config() {
+        let mut core = FencingCore::new(opts());
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
+        let mut config = config1("mpatha", Some("15"));
+        let cfg = config.get_mut("mpatha").unwrap();
+        cfg.transport = Transport::Fc;
+        cfg.dev_loss_tmo = Some("infinity".to_string());
+        cfg.fast_io_fail_tmo = Some("off".to_string());
+        cfg.path_timeouts = vec![PathTimeouts::FcRport {
+            rport: "rport-6:0-0".to_string(),
+            port_state: Some("Online".to_string()),
+            dev_loss_tmo: Some("600".to_string()),
+            fast_io_fail_tmo: Some("off".to_string()),
+        }];
         assert_eq!(
             core.step(31_000, &Observation::Config(config)),
             vec![Action::SetIssue {
                 key: "config_mpatha".to_string(),
-                level: IssueLevel::Warning,
-                message: "map mpatha: dev_loss_tmo infinity, paths not removed in time".to_string(),
+                level: IssueLevel::Critical,
+                message: "map mpatha: fast_io_fail_tmo is off on rport-6:0-0: paths never fail while the link is down, no fencing until dev_loss_tmo expires".to_string(),
             }]
         );
     }
@@ -754,6 +912,12 @@ mod tests {
     #[test]
     fn config_fail_zero_warns() {
         let mut core = FencingCore::new(opts());
+        // A maps reply first: the map's device identity is known, so a new
+        // config replaces the retained one.
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
         // no_path_retry fail: the VMs see I/O errors before the kill.
         assert_eq!(
             core.step(
@@ -799,6 +963,12 @@ mod tests {
     #[test]
     fn fast_io_fail_tmo_checks() {
         let mut core = FencingCore::new(opts());
+        // A maps reply first: the map's device identity is known, so a new
+        // config replaces the retained one.
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
         // Not numeric: the old check is kept.
         let mut config = config1("mpatha", None);
         config.get_mut("mpatha").unwrap().fast_io_fail_tmo = Some("off".to_string());
@@ -811,7 +981,7 @@ mod tests {
                     .to_string(),
             }]
         );
-        // Numeric but not lower than a numeric dev_loss_tmo.
+        // Numeric but not below the effective dev_loss_tmo.
         let mut config = config1("mpatha", None);
         let cfg = config.get_mut("mpatha").unwrap();
         cfg.dev_loss_tmo = Some("5".to_string());
@@ -821,7 +991,7 @@ mod tests {
             vec![Action::SetIssue {
                 key: "config_mpatha".to_string(),
                 level: IssueLevel::Warning,
-                message: "map mpatha: fast_io_fail_tmo (10s) must be lower than dev_loss_tmo (5s)"
+                message: "map mpatha: fast_io_fail_tmo (10s) is not below the effective dev_loss_tmo (5s)"
                     .to_string(),
             }]
         );

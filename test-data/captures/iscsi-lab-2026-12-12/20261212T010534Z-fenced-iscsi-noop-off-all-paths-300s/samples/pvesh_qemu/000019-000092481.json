@@ -1,0 +1,1 @@
+[{"cpu":0,"cpus":1,"disk":0,"maxdisk":3221225472,"maxmem":536870912,"mem":320811008,"memhost":320811008,"name":"test-vm-001","netin":4975,"netout":2290,"pid":33033,"pressurecpufull":0,"pressurecpusome":0,"pressureiofull":0,"pressureiosome":0,"pressurememoryfull":0,"pressurememorysome":0,"serial":1,"status":"running","uptime":99,"vmid":100}]

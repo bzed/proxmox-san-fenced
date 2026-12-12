@@ -1,0 +1,6 @@
+2026-12-11T17:37:10.885157+00:00 pve001 kernel: sd 6:0:0:0: rejecting I/O to offline device
+2026-12-11T17:37:10.885913+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x800000 phys_seg 1 prio class 1
+2026-12-11T17:37:10.885984+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-11T17:37:10.886036+00:00 pve001 kernel: I/O error, dev sdb, sector 0 op 0x0:(READ) flags 0x4200 phys_seg 32 prio class 2
+2026-12-11T17:37:10.891751+00:00 pve001 kernel: device-mapper: multipath: 252:0: Failing path 8:16.
+2026-12-11T17:37:53.048988+00:00 pve001 kernel: device-mapper: multipath: 252:0: Reinstating path 8:16.

@@ -1,0 +1,26 @@
+2026-12-12T01:05:28.522Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T01:05:28.537Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T01:05:28.553Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T01:05:28.567Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T01:05:28.757Z multipath.conf variant recommended installed, multipathd reconfigured
+2026-12-12T01:05:29.477Z ready: 2 paths active, VM 100 running as PID 33033
+2026-12-12T01:05:29.572Z NOP-Out 5/5 (comparison): iSCSI ping_tmo/recv_tmo/recovery_tmo: iscsi_connection/connection3:0/ping_tmo:5 iscsi_connection/connection4:0/ping_tmo:5 iscsi_connection/connection3:0/recv_tmo:5 iscsi_connection/connection4:0/recv_tmo:5 iscsi_session/session3/recovery_tmo:5 iscsi_session/session4/recovery_tmo:5 
+2026-12-12T01:05:33.867Z iSCSI noop_out_interval 0 noop_out_timeout 0, sessions logged in again: 0 0 0 0 
+2026-12-12T01:05:33.974Z NOP-Out disabled: iSCSI ping_tmo/recv_tmo/recovery_tmo: iscsi_connection/connection5:0/ping_tmo:0 iscsi_connection/connection6:0/ping_tmo:0 iscsi_connection/connection5:0/recv_tmo:0 iscsi_connection/connection6:0/recv_tmo:0 iscsi_session/session5/recovery_tmo:5 iscsi_session/session6/recovery_tmo:5 
+2026-12-12T01:05:34.252Z capture started: scenario fenced-iscsi-noop-off-all-paths-300s pid 33373 args: --stop-when-settled
+2026-12-12T01:05:34.446Z pve-san-fenced started (live mode) pid 33408, recording to /root/captures/fenced-iscsi-noop-off-all-paths-300s.fenced/recording
+2026-12-12T01:05:54.516Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-12T01:05:54.537Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-12T01:10:54.562Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T01:10:54.579Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T01:12:04.852Z pve-san-fenced stopped: 1
+WARNING - map mpatha: iSCSI NOP-Out disabled on session5, session6: slow path failure detection (poll_interval=5s) (recording=/root/captures/fenced-iscsi-noop-off-all-paths-300s.fenced/recording)
+2026-12-12T01:12:05.131Z capture stopped by itself
+2026-12-12T01:12:05.308Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T01:12:05.325Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T01:12:05.339Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T01:12:05.354Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T01:12:05.863Z fetched to /var/tmp/pvesan-lab/captures/20261212T010534Z-fenced-iscsi-noop-off-all-paths-300s
+2026-12-12T01:12:10.158Z iSCSI noop_out_interval 5 noop_out_timeout 5, sessions logged in again: 5 5 5 5 
+2026-12-12T01:12:10.256Z restored: iSCSI ping_tmo/recv_tmo/recovery_tmo: iscsi_connection/connection7:0/ping_tmo:5 iscsi_connection/connection8:0/ping_tmo:5 iscsi_connection/connection7:0/recv_tmo:5 iscsi_connection/connection8:0/recv_tmo:5 iscsi_session/session7/recovery_tmo:5 iscsi_session/session8/recovery_tmo:5 
+2026-12-12T01:12:10.355Z multipath.conf variant recommended restored

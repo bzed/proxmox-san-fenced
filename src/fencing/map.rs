@@ -181,8 +181,10 @@ pub struct MapHealth {
 /// into the global status tracker, so the decision core stays pure. Missing
 /// `path_groups` or `dm_st` fields are treated as alive (a transient
 /// multipathd omission must not fence); a pathless or path-less map is
-/// deliberately treated as dead, because multipathd only removes failed paths
-/// after `dev_loss_tmo` expires.
+/// deliberately treated as dead: its path devices were removed (FC
+/// `dev_loss_tmo` after the paths failed) and none came back. Paths
+/// themselves fail earlier, through `fast_io_fail_tmo`, the iSCSI
+/// NOP-Out/`recovery_tmo` or the path checker, never through `dev_loss_tmo`.
 pub fn assess(map: &MultipathMap) -> MapHealth {
     let mut notes = Vec::new();
     let dead = match &map.path_groups {

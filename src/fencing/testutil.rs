@@ -36,7 +36,8 @@ pub(crate) fn opts() -> CoreOptions {
 
 /// A multipath map with one path group; `active` selects an active path
 /// (alive) or a failed path (dead); `queueing` is the runtime queueing
-/// state of the reply as multipathd reports it.
+/// state of the reply as multipathd reports it. The map has a known device
+/// identity (`vend`/`prod`), so a new config replaces the retained one.
 pub(crate) fn map(name: &str, queueing: Option<&str>, active: bool) -> MultipathMap {
     MultipathMap {
         name: name.to_string(),
@@ -47,8 +48,8 @@ pub(crate) fn map(name: &str, queueing: Option<&str>, active: bool) -> Multipath
                 dm_st: Some(if active { "active" } else { "failed" }.to_string()),
             }]),
         }]),
-        vend: None,
-        prod: None,
+        vend: Some("TEST".to_string()),
+        prod: Some("LUN".to_string()),
         queueing: queueing.map(str::to_string),
         features: None,
         sysfs: None,
@@ -164,6 +165,7 @@ pub(crate) fn config1(name: &str, no_path_retry: Option<&str>) -> BTreeMap<Strin
             fast_io_fail_tmo: Some("5".to_string()),
             queue_without_daemon: None,
             transport: Transport::Other,
+            path_timeouts: Vec::new(),
         },
     );
     configs

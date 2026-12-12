@@ -360,7 +360,8 @@ impl TestContext {
         }
 
         // Generated sysfs: every map is a dm device with one path whose
-        // `device` symlink marks its transport; every VM volume is a dm
+        // `slaves/<path>` symlink (a relative link as in the real sysfs)
+        // marks its transport; every VM volume is a dm
         // device stacked on all the maps. The dm uuid carries the `mpath-`
         // prefix the real multipath sets on every map it creates, so the
         // discovery's uuid fallback resolves the maps even before the first
@@ -376,17 +377,17 @@ impl TestContext {
                 .join(dm)
                 .join("slaves")
                 .join(format!("sd{}", (b'a' + idx as u8) as char));
-            fs::create_dir_all(&slave).unwrap();
+            fs::create_dir_all(slave.parent().unwrap()).unwrap();
             let target = if *iscsi {
-                "/sys/devices/platform/host2/session24/target2:0:0/2:0:0:0/block/sdz"
+                "../../../../platform/host2/session24/target2:0:0/2:0:0:0/block/sdz"
             } else {
-                "/sys/devices/pci0000:00/0000:00:03.0/rport-1:2:3/target1:2:3/1:2:3:4/block/sdy"
+                "../../../../pci0000:00/0000:00:03.0/rport-1:2:3/target1:2:3/1:2:3:4/block/sdy"
             };
             // Idempotent: a second write_vm_data call re-runs this loop over
             // the same maps; remove any existing link so the recreate does not
             // fail with AlreadyExists.
-            let _ = fs::remove_file(slave.join("device"));
-            std::os::unix::fs::symlink(target, slave.join("device")).unwrap();
+            let _ = fs::remove_file(&slave);
+            std::os::unix::fs::symlink(target, &slave).unwrap();
         }
         for (vm_idx, vmid) in vmids.iter().enumerate() {
             let dm = format!("dm-{}", 8 + vm_idx);
@@ -639,8 +640,9 @@ fn without_maps(value: &mut Value) {
 fn test_integration_stable_healthy_paths() {
     // The VM sees every map healthy throughout this test: the daemon must
     // never decide to kill. The reply carries a healthy `mpathb` (FC map):
-    // the default config's `dev_loss_tmo infinity` is a config policy finding
-    // on it, so the status must be WARNING, never CRITICAL.
+    // the default config's `dev_loss_tmo infinity` is harmless while
+    // `fast_io_fail_tmo 5` is active, so it is no status issue (the status
+    // stays OK) and only an Info line is logged.
     let mut ctx = TestContext::new("stable_healthy_paths", "pve001");
     ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
     ctx.spawn_dummy_vm(100);
@@ -663,11 +665,14 @@ fn test_integration_stable_healthy_paths() {
 
     let status = fs::read_to_string(ctx.status_file()).unwrap_or_default();
     assert!(
-        status.starts_with("OK") || status.starts_with("WARNING"),
-        "Healthy system should have OK/WARNING status, got: {status}"
+        status.starts_with("OK"),
+        "Healthy system should have OK status, got: {status}"
     );
-    // The config policy finding is present and stable.
-    assert_status_file(&ctx.status_file(), "WARNING");
+    assert!(
+        output.contains("dev_loss_tmo infinity, dead path devices are never removed"),
+        "the harmless infinity is logged once, got log:\n{output}"
+    );
+    assert_status_file(&ctx.status_file(), "OK");
 }
 
 #[test]

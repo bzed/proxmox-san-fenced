@@ -1,0 +1,16 @@
+2026-12-12T01:12:10.470Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T01:12:10.486Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T01:12:10.502Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T01:12:10.517Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T01:12:10.701Z multipath.conf variant recommended installed, multipathd reconfigured
+2026-12-12T01:12:12.647Z qm start 100
+2026-12-12T01:12:52.850Z ready: 2 paths active, VM 100 running as PID 39410
+2026-12-12T01:12:53.113Z capture started: scenario single-path pid 39641 args: --stop-when-settled
+2026-12-12T01:13:13.132Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-12T01:13:53.154Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T01:14:39.123Z capture stopped by itself
+2026-12-12T01:14:39.234Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T01:14:39.249Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T01:14:39.264Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T01:14:39.279Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T01:14:39.641Z fetched to /var/tmp/pvesan-lab/captures/20261212T011253Z-single-path

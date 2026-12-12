@@ -20,6 +20,7 @@ pub mod procops;
 pub mod record;
 pub mod status;
 pub mod sysrq;
+mod transport_sysfs;
 
 pub use crate::capture_replay::{
     observations_from_capture, replay_capture, replay_observations, TimedObservation,

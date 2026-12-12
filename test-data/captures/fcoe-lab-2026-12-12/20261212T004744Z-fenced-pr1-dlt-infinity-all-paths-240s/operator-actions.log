@@ -1,0 +1,24 @@
+2026-12-12T00:47:01.798Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:47:01.812Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T00:47:01.827Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T00:47:01.839Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T00:47:02.017Z multipath.conf variant pr1-dlt-infinity installed, multipathd reconfigured
+2026-12-12T00:47:03.886Z qm start 100
+2026-12-12T00:47:44.093Z ready: 2 paths active, VM 100 running as PID 8560
+2026-12-12T00:47:44.185Z before the cut: rport timers: rport-6:0-0/port_state:Online rport-7:0-0/port_state:Online rport-6:0-0/dev_loss_tmo:4294967295 rport-7:0-0/dev_loss_tmo:4294967295 rport-6:0-0/fast_io_fail_tmo:5 rport-7:0-0/fast_io_fail_tmo:5 
+2026-12-12T00:47:44.456Z capture started: scenario fenced-pr1-dlt-infinity-all-paths-240s pid 8814 args: --stop-when-settled
+2026-12-12T00:47:44.636Z pve-san-fenced started (live mode) pid 8849, recording to /root/captures/fenced-pr1-dlt-infinity-all-paths-240s.fenced/recording
+2026-12-12T00:48:04.654Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-12T00:48:04.671Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-12T00:50:04.768Z cut +120 s: rport timers: rport-6:0-0/port_state:Blocked rport-7:0-0/port_state:Blocked rport-6:0-0/dev_loss_tmo:4294967295 rport-7:0-0/dev_loss_tmo:4294967295 rport-6:0-0/fast_io_fail_tmo:5 rport-7:0-0/fast_io_fail_tmo:5 
+2026-12-12T00:52:04.799Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:52:04.814Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T00:53:15.099Z pve-san-fenced stopped: 0
+OK - Daemon is running normally (poll_interval=5s) (recording=/root/captures/fenced-pr1-dlt-infinity-all-paths-240s.fenced/recording)
+2026-12-12T00:53:15.395Z capture stopped by itself
+2026-12-12T00:53:15.515Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:53:15.532Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T00:53:15.547Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T00:53:15.559Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T00:53:16.054Z fetched to /var/tmp/pvesan-lab/captures/20261212T004744Z-fenced-pr1-dlt-infinity-all-paths-240s
+2026-12-12T00:53:16.155Z multipath.conf variant recommended restored
