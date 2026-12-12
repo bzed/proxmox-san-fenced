@@ -71,6 +71,18 @@ fn session_connection(class_root: &Path, session: &str) -> Option<std::path::Pat
     connections.into_iter().next()
 }
 
+/// The runtime timeouts of one FC remote port, read from
+/// `<class_root>/fc_remote_ports/<rport>`.
+pub(crate) fn fc_rport_timeouts(class_root: &Path, rport: &str) -> PathTimeouts {
+    let dir = class_root.join("fc_remote_ports").join(rport);
+    PathTimeouts::FcRport {
+        rport: rport.to_string(),
+        port_state: read_attr(&dir.join("port_state")),
+        dev_loss_tmo: read_attr(&dir.join("dev_loss_tmo")),
+        fast_io_fail_tmo: read_attr(&dir.join("fast_io_fail_tmo")),
+    }
+}
+
 /// The transport of a map and the runtime timeouts of its endpoints.
 ///
 /// Every `slaves/<entry>` symlink of the map is read and scanned for an
@@ -110,15 +122,7 @@ pub(crate) fn map_transport_state(
                 .collect();
             let timeouts = rports
                 .into_iter()
-                .map(|rport| {
-                    let dir = class_root.join("fc_remote_ports").join(rport);
-                    PathTimeouts::FcRport {
-                        rport: rport.clone(),
-                        port_state: read_attr(&dir.join("port_state")),
-                        dev_loss_tmo: read_attr(&dir.join("dev_loss_tmo")),
-                        fast_io_fail_tmo: read_attr(&dir.join("fast_io_fail_tmo")),
-                    }
-                })
+                .map(|rport| fc_rport_timeouts(&class_root, rport))
                 .collect();
             (Transport::Fc, timeouts)
         }

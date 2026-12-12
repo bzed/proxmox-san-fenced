@@ -45,6 +45,7 @@ use crate::fencing::{
     parse_multipathd_response, Action, CoreOptions, FencingCore, KillOutcome, Liveness, MapConfig,
     MultipathMap, Observation, Transport,
 };
+use crate::transport_sysfs::fc_rport_timeouts;
 
 /// One observation of a replay, tagged with the time of the poll that
 /// produced it.
@@ -270,10 +271,16 @@ fn maps_from_file(path: &Path) -> Result<Vec<MultipathMap>, String> {
 /// of `show config local`, overlaid by the matching `device` entries and the
 /// `overrides`, following the same precedence as the daemon's config policy.
 ///
-/// The iSCSI lab map: multipathd ignores `dev_loss_tmo` there, and the config
-/// policy exempts iSCSI maps from it (the transport is recorded as
-/// [`Transport::Iscsi`]). Returns the merged per-map config together with the
-/// raw `show config local` reply text (the replay records it verbatim).
+/// The transport of the map follows the capture: when
+/// `baseline/sys/class/fc_remote_ports` has entries (the FCoE lab, real FC
+/// transport class sysfs) the map is [`Transport::Fc`] and `path_timeouts`
+/// carries the captured rport attributes; otherwise it is an iSCSI lab map
+/// ([`Transport::Iscsi`], no runtime timeouts: the iSCSI captures have no
+/// `class/iscsi_*` attributes, see `ERRATA.md`). Captures flatten
+/// `block/<dm>/slaves/*`, so the transport cannot be derived from the slave
+/// symlinks as the daemon does. Returns the merged per-map config together
+/// with the raw `show config local` reply text (the replay records it
+/// verbatim).
 pub(crate) fn config_from_capture(
     run_dir: &Path,
 ) -> Result<(BTreeMap<String, MapConfig>, String), String> {
@@ -323,6 +330,33 @@ pub(crate) fn config_from_capture(
         merged.polling_interval = runtime.overrides.polling_interval;
     }
 
+    let rports_dir = run_dir
+        .join("baseline")
+        .join("sys")
+        .join("class")
+        .join("fc_remote_ports");
+    let mut rports: Vec<String> = std::fs::read_dir(&rports_dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    rports.sort();
+    let (transport, path_timeouts) = if rports.is_empty() {
+        (Transport::Iscsi, Vec::new())
+    } else {
+        let class_root = run_dir.join("baseline").join("sys").join("class");
+        (
+            Transport::Fc,
+            rports
+                .iter()
+                .map(|rport| fc_rport_timeouts(&class_root, rport))
+                .collect(),
+        )
+    };
+
     let mut configs = BTreeMap::new();
     configs.insert(
         name.clone(),
@@ -333,8 +367,8 @@ pub(crate) fn config_from_capture(
             dev_loss_tmo: merged.dev_loss_tmo,
             fast_io_fail_tmo: merged.fast_io_fail_tmo,
             queue_without_daemon: queue_without_daemon(&runtime_text),
-            transport: Transport::Iscsi,
-            path_timeouts: Vec::new(),
+            transport,
+            path_timeouts,
         },
     );
     Ok((configs, runtime_text))
@@ -511,6 +545,7 @@ impl Drop for EnvGuard {
 mod tests {
     use super::*;
     use crate::fencing::testutil::{discovery_100, opts, reply};
+    use crate::fencing::PathTimeouts;
 
     /// The recorded timeline of the `20261207T184923Z-all-paths-kill-off`
     /// run: the process was killed at 96_405 ms and gone at 96_938 ms.
@@ -519,6 +554,49 @@ mod tests {
             zombie_ms: Some(96_405),
             gone_ms: Some(96_938),
         }
+    }
+
+    fn capture_run(set: &str, run: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("test-data")
+            .join("captures")
+            .join(set)
+            .join(run)
+    }
+
+    #[test]
+    fn fcoe_capture_converts_to_fc_with_the_captured_rport_timeouts() {
+        let run = capture_run(
+            "fcoe-lab-2026-12-11",
+            "20261211T174609Z-fenced-pr1-all-paths-kill-off",
+        );
+        let (configs, _) = config_from_capture(&run).unwrap();
+        let config = &configs["mpatha"];
+        assert_eq!(config.transport, Transport::Fc);
+        assert_eq!(
+            config.path_timeouts,
+            ["rport-6:0-0", "rport-7:0-0"]
+                .iter()
+                .map(|rport| PathTimeouts::FcRport {
+                    rport: (*rport).to_string(),
+                    port_state: Some("Online".to_string()),
+                    dev_loss_tmo: Some("81".to_string()),
+                    fast_io_fail_tmo: Some("5".to_string()),
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn iscsi_capture_converts_to_iscsi_without_timeouts() {
+        let run = capture_run(
+            "iscsi-lab-2026-12-09",
+            "20261209T084737Z-fenced-all-paths-kill-off",
+        );
+        let (configs, _) = config_from_capture(&run).unwrap();
+        let config = &configs["mpatha"];
+        assert_eq!(config.transport, Transport::Iscsi);
+        assert_eq!(config.path_timeouts, Vec::new());
     }
 
     #[test]
