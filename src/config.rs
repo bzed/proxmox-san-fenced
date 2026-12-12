@@ -1,4 +1,5 @@
-use crate::fencing::{MapConfig, MultipathMap, Transport};
+use crate::fencing::{MapConfig, MultipathMap};
+use crate::transport_sysfs::map_transport_state;
 use log::warn;
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -377,9 +378,10 @@ fn get_merged_config_compiled(
 ///
 /// The config text is parsed once and merged per map (the device entries
 /// whose vendor/product patterns match, the overrides last); the transport
-/// comes from the sysfs device symlink of the map's first slave. Maps
-/// without a sysfs entry (or without a readable slave symlink) are
-/// [`Transport::Other`] — the trigger then cannot tell the transports apart.
+/// and the runtime transport timeouts come from the sysfs slave symlinks of
+/// the map (see [`map_transport_state`]). Maps without a sysfs entry (or
+/// without a recognisable slave symlink) are `Transport::Other` — the
+/// trigger then cannot tell the transports apart.
 pub fn map_configs(
     maps: &[MultipathMap],
     config_text: &str,
@@ -396,6 +398,7 @@ pub fn map_configs(
             map.vend.as_deref().unwrap_or(""),
             map.prod.as_deref().unwrap_or(""),
         );
+        let (transport, path_timeouts) = map_transport_state(map, sys_root);
         configs.insert(
             map.name.clone(),
             MapConfig {
@@ -405,49 +408,18 @@ pub fn map_configs(
                 dev_loss_tmo: merged.dev_loss_tmo,
                 fast_io_fail_tmo: merged.fast_io_fail_tmo,
                 queue_without_daemon: merged.queue_without_daemon,
-                transport: map_transport(map, sys_root),
-                path_timeouts: Vec::new(),
+                transport,
+                path_timeouts,
             },
         );
     }
     configs
 }
 
-/// The transport of a map: the lexical target of its first slave's device
-/// symlink. The symlink points at the transport's device path; `/session` in
-/// the target means iSCSI, `/rport-` means FC, anything else (or a missing
-/// symlink) is [`Transport::Other`]. The symlink is read as-is (intermediate
-/// links are followed by the kernel, the target string is taken lexically).
-fn map_transport(map: &MultipathMap, sys_root: &Path) -> Transport {
-    let Some(sysfs) = map.sysfs.as_deref() else {
-        return Transport::Other;
-    };
-    let slaves_dir = sys_root.join("block").join(sysfs).join("slaves");
-    let Ok(entries) = std::fs::read_dir(slaves_dir) else {
-        return Transport::Other;
-    };
-    for entry in entries.flatten() {
-        // The slave entry is a symlink to the underlying block device; its
-        // `device` symlink names the transport's device path.
-        let Ok(target) = std::fs::read_link(entry.path().join("device")) else {
-            continue;
-        };
-        let target = target.to_string_lossy().to_string();
-        if target.contains("/session") {
-            return Transport::Iscsi;
-        }
-        if target.contains("/rport-") {
-            return Transport::Fc;
-        }
-        // The first readable symlink decides; an unmarked target is Other.
-        return Transport::Other;
-    }
-    Transport::Other
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fencing::Transport;
 
     #[test]
     fn test_quoted_value_matching_key_name() {
@@ -744,49 +716,6 @@ devices {
         let configs = map_configs(&[map], text, Path::new("/sys"));
         let config = configs.get("mpatha").unwrap();
         assert_eq!(config.no_path_retry.as_deref(), Some("20"));
-    }
-
-    #[test]
-    fn map_transport_from_slave_symlink() {
-        let root = std::env::temp_dir().join(format!(
-            "pve-san-test-transport-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let slaves = root.join("block").join("dm-6").join("slaves");
-        std::fs::create_dir_all(&slaves).unwrap();
-        // The slave is the block device directory; its `device` symlink names
-        // the transport's device path (as in the generated sysfs trees).
-        let slave_dir = slaves.join("sda");
-        std::fs::create_dir_all(&slave_dir).unwrap();
-        std::os::unix::fs::symlink(
-            "/sys/devices/platform/host2/session24/target2:0:0/2:0:0:0/block/sdz",
-            slave_dir.join("device"),
-        )
-        .unwrap();
-
-        let config = map("mpatha", Some("dm-6"));
-        assert_eq!(map_transport(&config, &root), Transport::Iscsi);
-
-        std::fs::remove_file(slave_dir.join("device")).unwrap();
-        std::os::unix::fs::symlink(
-            "/sys/devices/pci0000:00/0000:00:03.0/rport-1:2:3/target1:2:3/1:2:3:4/block/sdy",
-            slave_dir.join("device"),
-        )
-        .unwrap();
-        assert_eq!(map_transport(&config, &root), Transport::Fc);
-
-        std::fs::remove_file(slave_dir.join("device")).unwrap();
-        std::os::unix::fs::symlink("/sys/block/sda", slave_dir.join("device")).unwrap();
-        assert_eq!(map_transport(&config, &root), Transport::Other);
-
-        // No sysfs entry at all.
-        let config = map("mpatha", None);
-        assert_eq!(map_transport(&config, &root), Transport::Other);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn map(name: &str, sysfs: Option<&str>) -> MultipathMap {

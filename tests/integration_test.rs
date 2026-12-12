@@ -360,7 +360,8 @@ impl TestContext {
         }
 
         // Generated sysfs: every map is a dm device with one path whose
-        // `device` symlink marks its transport; every VM volume is a dm
+        // `slaves/<path>` symlink (a relative link as in the real sysfs)
+        // marks its transport; every VM volume is a dm
         // device stacked on all the maps. The dm uuid carries the `mpath-`
         // prefix the real multipath sets on every map it creates, so the
         // discovery's uuid fallback resolves the maps even before the first
@@ -376,17 +377,17 @@ impl TestContext {
                 .join(dm)
                 .join("slaves")
                 .join(format!("sd{}", (b'a' + idx as u8) as char));
-            fs::create_dir_all(&slave).unwrap();
+            fs::create_dir_all(slave.parent().unwrap()).unwrap();
             let target = if *iscsi {
-                "/sys/devices/platform/host2/session24/target2:0:0/2:0:0:0/block/sdz"
+                "../../../../platform/host2/session24/target2:0:0/2:0:0:0/block/sdz"
             } else {
-                "/sys/devices/pci0000:00/0000:00:03.0/rport-1:2:3/target1:2:3/1:2:3:4/block/sdy"
+                "../../../../pci0000:00/0000:00:03.0/rport-1:2:3/target1:2:3/1:2:3:4/block/sdy"
             };
             // Idempotent: a second write_vm_data call re-runs this loop over
             // the same maps; remove any existing link so the recreate does not
             // fail with AlreadyExists.
-            let _ = fs::remove_file(slave.join("device"));
-            std::os::unix::fs::symlink(target, slave.join("device")).unwrap();
+            let _ = fs::remove_file(&slave);
+            std::os::unix::fs::symlink(target, &slave).unwrap();
         }
         for (vm_idx, vmid) in vmids.iter().enumerate() {
             let dm = format!("dm-{}", 8 + vm_idx);
