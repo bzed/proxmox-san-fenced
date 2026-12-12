@@ -208,7 +208,7 @@ devices {
         vendor  "<array vendor>"
         product "<array product>"
         no_path_retry 12    # queue 60s, then fail I/O
-        # dev_loss_tmo: leave at the hardware/kernel default, never "infinity"
+        # dev_loss_tmo: leave unset, multipathd raises it above the queue time
     }
 }
 .fi
@@ -219,19 +219,29 @@ devices {
 Aligns the multipath daemon's path checking interval with the fencing daemon's poll interval.
 .TP
 .BI fast_io_fail_tmo " 5"
-Promotes fast I/O failure detection; it must be a low numeric value and lower than a numeric
+Fails the paths of a dead FC link after 5 s instead of waiting for
 .BR dev_loss_tmo .
+It must stay active (a low number, the multipathd default is 5): with \fBoff\fR, or with a value that is not below the effective
+.BR dev_loss_tmo
+(multipathd then switches it off), the paths never fail while the link is down and nothing is fenced until
+.B dev_loss_tmo
+expires. The daemon reports this as CRITICAL for the map.
 .TP
 .BI no_path_retry " 12"
 Keeps I/O queued when all paths are lost for a bounded period (12 retries * 5s polling interval = 60 s), then fails it so the killed QEMU processes can exit and PVE can restart the VMs elsewhere. It is \fBhighly recommended\fR to use a numeric value instead of \fBqueue\fR: \fBqueue\fR instructs the kernel to queue indefinitely, which no kill can survive \- the daemon then escalates to the SysRq reset after the debounce. \fBfail\fR or \fB0\fR is supported, but the VMs get I/O errors before they are killed (WARNING).
 .TP
 .BI dev_loss_tmo
-Leave at the hardware/kernel default, never \fBinfinity\fR: on FC it prevents the path devices from being removed, and the daemon warns about \fBinfinity\fR or values above 600 s on non-iSCSI maps (multipathd ignores \fBdev_loss_tmo\fR on iSCSI, where it is not checked).
+Leave it unset. multipathd raises it itself so the path devices outlive the queueing (with a numeric \fBno_path_retry\fR N it is at least t + t/60 + 5 seconds with t = N * \fBpolling_interval\fR, 66 s for \fBno_path_retry 12\fR), and some built-in hwtable entries use \fBinfinity\fR. \fBinfinity\fR is tolerated as long as \fBfast_io_fail_tmo\fR is active: the dead path devices are then never removed, which is harmless because the paths fail through \fBfast_io_fail_tmo\fR; the daemon logs it once per map and raises no issue. The configured \fBdev_loss_tmo\fR is not judged.
+.TP
+.B iSCSI
+There is no \fBdev_loss_tmo\fR. Paths fail after the NOP-Out probe (\fBnoop_out_interval\fR and \fBnoop_out_timeout\fR, 5 s each by default) and the session \fBrecovery_tmo\fR (multipathd sets it from \fBfast_io_fail_tmo\fR). A disabled NOP-Out (\fBping_tmo\fR or \fBrecv_tmo\fR 0) and a \fBrecovery_tmo\fR above 30 s are WARNINGs, \fBrecovery_tmo\fR off is CRITICAL.
 .TP
 .BI queue_without_daemon
 Do not set it to \fByes\fR: the kernel would queue I/O forever if multipathd dies (WARNING).
 .PP
-The \fBpve-san-fenced\fR daemon automatically and continuously inspects these settings for actively used multipath devices and reports the findings per map (\fBmap <name>: ...\fR) in its status output while they do not match the recommendations.
+The \fBpve-san-fenced\fR daemon automatically and continuously inspects these settings for actively used multipath devices and reports the findings per map (\fBmap <name>: ...\fR) in its status output while they do not match the recommendations. The values are read per map and change at runtime, so a finding never stops the daemon: a stopped daemon fences nothing. The transport (FC \fBrport-*\fR or iSCSI \fBsession<N>\fR) and the sysfs timeouts of the rports and sessions are read from the path devices of the map; when a map has lost all its paths the daemon keeps the config it had before.
+.PP
+A map that was fenced (or escalated) and then disappears from multipathd (an unused map is flushed once its last path device is gone) is forgotten: its CRITICAL status issue is cleared and a warning is logged.
 .SH FILES
 .TP
 .I /proc/sys/kernel/sysrq

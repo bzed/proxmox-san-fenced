@@ -382,6 +382,12 @@ fn get_merged_config_compiled(
 /// the map (see [`map_transport_state`]). Maps without a sysfs entry (or
 /// without a recognisable slave symlink) are `Transport::Other` — the
 /// trigger then cannot tell the transports apart.
+///
+/// The result is one poll's picture only. A map without path devices reports
+/// `vend`/`prod` `"##"`, so its `devices` entry no longer matches and the
+/// merge falls back to `defaults`, and it has no slave symlinks to read; the
+/// decision core therefore retains the previous config per map (see
+/// `fencing::config_store`) instead of taking this result as is.
 pub fn map_configs(
     maps: &[MultipathMap],
     config_text: &str,

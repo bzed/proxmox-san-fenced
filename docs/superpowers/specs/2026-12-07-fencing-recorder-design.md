@@ -64,7 +64,13 @@ Kinds:
   `max_failures`, `kill_margin`, `kill_timeout`, sysrq chars, test mode),
   and the `t_ms` / `wall` pair at daemon start.
 - `config`: the merged multipathd config snapshot as handed to the core,
-  each time it is (re)read, and the config-check result.
+  each time it is (re)read, and the config-check result. Every map's
+  `MapConfig` carries the detected `transport` and, since 0.5.0, the runtime
+  `path_timeouts` read from sysfs (`FcRport` or `IscsiSession`, raw
+  attribute strings); the field is additive (`#[serde(default)]`), so
+  recordings made before it still deserialize and `FORMAT_VERSION` is
+  unchanged. A poll whose maps or config query failed records no `config`
+  record.
 - `maps`: the **raw** `show maps json` reply text (or the error when
   multipathd was unreachable or timed out). Raw, not parsed, so replay also
   exercises the parser and the data is usable like the capture samples.

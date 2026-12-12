@@ -22,9 +22,13 @@
 //!   escalates to the SysRq reset, and no usable config escalates without
 //!   any queue time.
 //! - Maps that are absent from a successful reply count as dead polls
-//!   (vanished maps keep their time and poll count); multipathd only reports
-//!   failed paths as failed after `dev_loss_tmo` expires, so absence means
-//!   the maps are still down.
+//!   (vanished maps keep their time and poll count). Paths fail through
+//!   `fast_io_fail_tmo` (FC), NOP-Out plus `recovery_tmo` (iSCSI) or the
+//!   path checker, not through `dev_loss_tmo`; `dev_loss_tmo` only removes
+//!   the path devices of an rport that stays gone, and queueing starts at
+//!   the last path failure, so a map can lose its path devices before the
+//!   queueing ends. A map without paths, or one that is absent, is
+//!   therefore still down.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!

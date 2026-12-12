@@ -76,15 +76,19 @@ devices {
         vendor  "<array vendor>"
         product "<array product>"
         no_path_retry 12    # queue 60s, then fail I/O
-        # dev_loss_tmo: leave at the hardware/kernel default, never "infinity"
+        # dev_loss_tmo: leave unset, multipathd raises it above the queue time
     }
 }
 ```
 
 - **`polling_interval 5`**: Aligns multipathd's path checking interval with
   the fencing daemon's poll interval.
-- **`fast_io_fail_tmo 5`**: Promotes fast I/O failure detection. It must be
-  a low numeric value and lower than a numeric `dev_loss_tmo`.
+- **`fast_io_fail_tmo 5`**: Fails the paths of a dead FC link after 5 s
+  instead of waiting for `dev_loss_tmo`. It must stay active (a low number,
+  the multipathd default is 5): with `off`, or with a value that is not
+  below the effective `dev_loss_tmo` (multipathd then switches it off), the
+  paths never fail while the link is down and nothing is fenced until
+  `dev_loss_tmo` expires. The daemon reports this as CRITICAL for the map.
 - **`no_path_retry 12`**: Keeps I/O queued when all paths are lost for a
   bounded period (12 retries × 5 s polling interval = 60 s), then fails it
   so the killed QEMU processes can exit and PVE can restart the VMs
@@ -93,17 +97,34 @@ devices {
   kill can survive — the daemon then escalates to the SysRq reset after the
   debounce. `fail` or `0` is supported, but the VMs get I/O errors before
   they are killed (WARNING).
-- **`dev_loss_tmo`**: Leave at the hardware/kernel default, never
-  `"infinity"`: on FC it prevents the path devices from being removed, and
-  the daemon warns about `infinity` or values above 600 s on non-iSCSI maps
-  (multipathd ignores `dev_loss_tmo` on iSCSI, where it is not checked).
+- **`dev_loss_tmo`**: Leave it unset. multipathd raises it itself so the
+  path devices outlive the queueing (with a numeric `no_path_retry` N it is
+  at least `t + t/60 + 5` seconds, `t` = N × `polling_interval`; 66 s for
+  `no_path_retry 12`), and some built-in hwtable entries use `infinity`.
+  `infinity` is tolerated as long as `fast_io_fail_tmo` is active: the dead
+  path devices are then never removed, which is harmless because the paths
+  fail through `fast_io_fail_tmo`; the daemon logs it once per map and
+  raises no issue. The configured `dev_loss_tmo` is not judged.
+- **iSCSI**: there is no `dev_loss_tmo`. Paths fail after the NOP-Out probe
+  (`node.conn[0].timeo.noop_out_interval` and `noop_out_timeout`, 5 s each
+  by default) and the session `recovery_tmo` (multipathd sets it from
+  `fast_io_fail_tmo`). A disabled NOP-Out (`ping_tmo` or `recv_tmo` 0) and a
+  `recovery_tmo` above 30 s are WARNINGs, `recovery_tmo` off is CRITICAL.
 - **`queue_without_daemon`**: Do not set it to `yes`: the kernel would
   queue I/O forever if multipathd dies (WARNING).
 
 The `pve-san-fenced` daemon automatically and continuously inspects these
 settings for actively used multipath devices and reports the findings per
 map (`map <name>: ...`) in its status output while they do not match the
-recommendations.
+recommendations. The values are read per map and change at runtime, so a
+finding never stops the daemon: a stopped daemon fences nothing. The
+transport (FC `rport-*` or iSCSI `session<N>`) and the sysfs timeouts of
+the rports and sessions are read from the path devices of the map; when a
+map has lost all its paths the daemon keeps the config it had before.
+
+A map that was fenced (or escalated) and then disappears from multipathd
+(an unused map is flushed once its last path device is gone) is forgotten:
+its CRITICAL status issue is cleared and a warning is logged.
 
 ## Installation & Configuration
 

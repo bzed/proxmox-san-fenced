@@ -12,7 +12,10 @@
 //! completion), the discovery handling in [`super::discovery`] (storing the
 //! last successful discovery and re-arming the recorded events). This file
 //! keeps the observation dispatch, the map-phase bookkeeping of the successful
-//! polls and the config policy issues.
+//! polls and the config policy issues. The merged multipathd configs are
+//! retained per map by [`super::config_store`]: a degraded poll (a map with
+//! `vend`/`prod` `"##"`, a failed config query) never replaces a good config,
+//! and a map's config is forgotten together with its phase.
 //!
 //! # Invariants
 //!
@@ -33,8 +36,11 @@
 //!   and fires when a later discovery reveals a protected VM.
 //! - A map that vanished from a successful `Maps` reply, whose episode
 //!   already fired (WARNING issued) and whose group has no known protected
-//!   VM, leaves the state machine: its phase and pending event are dropped
-//!   and its issue cleared, so forgotten maps do not accumulate state.
+//!   VM, leaves the state machine: its phase, pending event and retained
+//!   config are dropped and its issue cleared, so forgotten maps do not
+//!   accumulate state. The same holds for a `Fenced` or `Escalated` map (an
+//!   unused or flushed map vanishes from multipathd), with a WARNING log
+//!   line; a `Killing` map stays until its episode completes.
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
