@@ -26,6 +26,8 @@ mod pid_watch;
 mod policy;
 #[cfg(test)]
 pub(crate) mod testutil;
+#[allow(dead_code)] // the config policy uses it from the next commit
+mod timeouts;
 mod trigger;
 mod types;
 

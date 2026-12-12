@@ -246,7 +246,7 @@ fn config_deadline(
     config: Option<&MapConfig>,
     opts: &CoreOptions,
 ) -> TriggerEvent {
-    match config.map_or(Retry::Unknown, |config| config.retry_countdown(opts)) {
+    match config.map_or(Retry::Unknown, |config| config.retry_countdown()) {
         Retry::CountdownMs(countdown) => {
             // The config counts `no_path_retry * polling_interval` seconds,
             // but never longer than the map being dead for `max_failures`
@@ -477,6 +477,28 @@ mod tests {
             })
             .collect();
         let event = first_event(&MapPhase::Healthy, Some(&config), &opts(), &polls);
+        assert_eq!(event, Some((101_400, TriggerEvent::Kill)));
+    }
+
+    #[test]
+    fn unset_polling_interval_counts_multipathds_default_of_five_seconds() {
+        // Without a polling_interval in the config multipathd uses 5 s, not
+        // the daemon's poll interval: a poll interval of 1 s must not shrink
+        // the countdown of 12 * 5 s + 5 s margin.
+        let config = map_config("mpatha", Some("12"), None);
+        let fast_polling = CoreOptions {
+            poll_interval_ms: 1_000,
+            ..opts()
+        };
+        let polls: Vec<(u64, Option<MultipathMap>)> = (0..80)
+            .map(|poll| {
+                (
+                    36_400 + poll * 1_000,
+                    Some(map("mpatha", None, None, false)),
+                )
+            })
+            .collect();
+        let event = first_event(&MapPhase::Healthy, Some(&config), &fast_polling, &polls);
         assert_eq!(event, Some((101_400, TriggerEvent::Kill)));
     }
 

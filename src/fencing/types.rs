@@ -31,12 +31,12 @@ use libpve_san::{Discovery, QemuProcess};
 use serde::{Deserialize, Serialize};
 
 use super::map::MultipathMap;
+use super::timeouts::DEFAULT_POLLING_INTERVAL_S;
 
 /// The effective runtime options of the decision core.
 ///
-/// All values are in milliseconds; `poll_interval_ms` is used as the fence
-/// polling period and as the default for the multipathd polling interval
-/// when a map's config does not state one.
+/// All values are in milliseconds; `poll_interval_ms` is the fence polling
+/// period.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoreOptions {
     /// Interval between two `show maps json` polls.
@@ -128,9 +128,9 @@ impl MapConfig {
     /// `"fail"` and `"0"` yield no queueing (the kill follows the debounce),
     /// a number `n` yields a countdown of `n` polling intervals, `"queue"`
     /// yields infinite queueing and anything else, or a missing value, is
-    /// [`Retry::Unknown`]. Unset intervals fall back to the driver's poll
-    /// interval.
-    pub(crate) fn retry_countdown(&self, opts: &CoreOptions) -> Retry {
+    /// [`Retry::Unknown`]. Unset intervals fall back to multipathd's default
+    /// of [`DEFAULT_POLLING_INTERVAL_S`] seconds.
+    pub(crate) fn retry_countdown(&self) -> Retry {
         let Some(retry) = self.no_path_retry.as_deref() else {
             return Retry::Unknown;
         };
@@ -145,7 +145,10 @@ impl MapConfig {
         };
         Retry::CountdownMs(
             seconds
-                .saturating_mul(self.polling_interval_s.unwrap_or(opts.poll_interval_ms))
+                .saturating_mul(
+                    self.polling_interval_s
+                        .unwrap_or(DEFAULT_POLLING_INTERVAL_S),
+                )
                 .saturating_mul(1000),
         )
     }
