@@ -104,7 +104,7 @@ The status check exits with one of the following standard Nagios/Icinga codes:
   * CRITICAL, iSCSI: `recovery_tmo is off on <sessions>`: the paths never fail while the target is unreachable.
   * WARNING, iSCSI: `recovery_tmo <n>s on <sessions>: paths fail late` (above 30 s), or `iSCSI NOP-Out disabled on <sessions>` (`ping_tmo` or `recv_tmo` 0): slow path failure detection.
   * WARNING, other transports: `fast_io_fail_tmo` missing or not numeric, or not below the effective `dev_loss_tmo`.
-  * `dev_loss_tmo infinity` with an active `fast_io_fail_tmo` is no finding: `multipathd` raises `dev_loss_tmo` itself (and some hwtable entries use infinity), the dead path devices are merely never removed. The daemon logs one Info line per map.
+  * WARNING, FC: `dev_loss_tmo is infinity on <rports>`: the dead path devices are never removed and stay behind for LVM and other device scans (fencing itself still works while `fast_io_fail_tmo` is active). Set a finite `dev_loss_tmo` or leave it unset; some hwtable entries use infinity, override them in the `devices` section. Not reported when `no_path_retry queue` makes `multipathd` set it.
   * `queue_without_daemon yes`: the kernel queues I/O forever if `multipathd` dies.
 * **Solutions**:
   1. Edit `/etc/multipath.conf` and update the `defaults` or `devices` section as described in the README's "Recommended Multipath Configuration".

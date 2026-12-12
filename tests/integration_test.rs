@@ -499,7 +499,7 @@ defaults {
     polling_interval 5
     no_path_retry 12
     fast_io_fail_tmo 5
-    dev_loss_tmo "infinity"
+    dev_loss_tmo 60
 }
 "#,
                 )
@@ -639,10 +639,9 @@ fn without_maps(value: &mut Value) {
 #[test]
 fn test_integration_stable_healthy_paths() {
     // The VM sees every map healthy throughout this test: the daemon must
-    // never decide to kill. The reply carries a healthy `mpathb` (FC map):
-    // the default config's `dev_loss_tmo infinity` is harmless while
-    // `fast_io_fail_tmo 5` is active, so it is no status issue (the status
-    // stays OK) and only an Info line is logged.
+    // never decide to kill. The reply carries a healthy `mpathb` (FC map)
+    // whose default config (`fast_io_fail_tmo 5`, finite `dev_loss_tmo`)
+    // has no findings, so the status stays OK.
     let mut ctx = TestContext::new("stable_healthy_paths", "pve001");
     ctx.write_vm_data(&[100], "iscsi-disk", "vg-san-01", &DEFAULT_MAPS);
     ctx.spawn_dummy_vm(100);
@@ -667,10 +666,6 @@ fn test_integration_stable_healthy_paths() {
     assert!(
         status.starts_with("OK"),
         "Healthy system should have OK status, got: {status}"
-    );
-    assert!(
-        output.contains("dev_loss_tmo infinity, dead path devices are never removed"),
-        "the harmless infinity is logged once, got log:\n{output}"
     );
     assert_status_file(&ctx.status_file(), "OK");
 }

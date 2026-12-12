@@ -112,9 +112,10 @@ numeric `no_path_retry` N raises `dev_loss_tmo` to at least `t + t/60 + 5`
 with `t = N * polling_interval` (lab: 81 s for 15, 66 s for 12), `queue`
 gives infinity, and a `fast_io_fail_tmo` that is not below the effective
 `dev_loss_tmo` is switched off. A `dev_loss_tmo` of infinity (hwtable
-entries of some arrays use it) is harmless while `fast_io_fail_tmo` is
-active: the paths fail, queueing ends, `vgs` returns because the queueing
-ended, and only the dead path devices are never removed (lab scenario 22).
+entries of some arrays use it) does not break fencing while
+`fast_io_fail_tmo` is active: the paths fail, queueing ends, `vgs` returns
+because the queueing ended, but the dead path devices are never removed
+(lab scenario 22); the policy reports it as a WARNING.
 What breaks fencing is `fast_io_fail_tmo off`: the paths never fail during
 an outage, `vgs` hangs and nothing is fenced (lab scenario 23). On iSCSI
 disabling the NOP-Out probes (`ping_tmo`/`recv_tmo` 0) only delays the
@@ -362,11 +363,12 @@ decides:
 - `no_path_retry fail` / `0`: supported (queue time 0, VMs see I/O errors
   immediately, the kill follows after the debounce). Status WARNING
   noting that VMs get I/O errors before they are killed.
-- `dev_loss_tmo` is not judged: unset, numeric or infinity is fine,
-  because multipathd raises it itself. With `dev_loss_tmo` infinity and an
-  active `fast_io_fail_tmo` the core logs one Info line per map
-  (`dead path devices are never removed (harmless while fast_io_fail_tmo is
-  active)`) and raises no issue.
+- A finite or unset `dev_loss_tmo` is not judged, because multipathd
+  raises it itself. FC `dev_loss_tmo` infinity (runtime rport value, or
+  computed without runtime data) is a WARNING (`dev_loss_tmo is infinity
+  on <rports>: dead path devices are never removed, use a finite
+  dev_loss_tmo`), except with `no_path_retry queue`, where multipathd sets
+  it itself and the queueing is the finding.
 - Transport timeouts, judged per map from the runtime sysfs values read via
   the slave symlinks (`rport-*` FC, `session<N>` iSCSI) and, without runtime
   data, from the effective values computed from the config:

@@ -96,9 +96,6 @@ pub struct FencingCore {
     /// (`config_<name>`); the diff against the new evaluation drives the
     /// SetIssue/ClearIssue actions.
     config_issues: BTreeMap<String, (IssueLevel, String)>,
-    /// The maps whose harmless `dev_loss_tmo` infinity was already logged;
-    /// the Info line is emitted when a map enters the set.
-    infinity_logged: BTreeSet<String>,
     /// The discovery warnings currently reported, keyed by issue key
     /// (`unprotected_<vmid>`).
     pub(super) unprotected: BTreeMap<String, String>,
@@ -122,7 +119,6 @@ impl FencingCore {
             escalation_fired: false,
             pid_watch: PidWatch::new(),
             config_issues: BTreeMap::new(),
-            infinity_logged: BTreeSet::new(),
             unprotected: BTreeMap::new(),
             multipathd_down: false,
         }
@@ -364,21 +360,6 @@ impl FencingCore {
             }
         }
         self.config_issues = issues;
-        let infinite: BTreeSet<String> = self
-            .map_configs
-            .iter()
-            .filter(|(_, config)| policy::dev_loss_infinite_but_harmless(config))
-            .map(|(name, _)| name.clone())
-            .collect();
-        for name in infinite.difference(&self.infinity_logged) {
-            actions.push(Action::Log {
-                level: IssueLevel::Info,
-                message: format!(
-                    "map {name}: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)"
-                ),
-            });
-        }
-        self.infinity_logged = infinite;
         actions
     }
 }
@@ -861,18 +842,19 @@ mod tests {
     }
 
     #[test]
-    fn dev_loss_infinity_on_fc_logs_once_without_issue() {
+    fn dev_loss_infinity_on_fc_is_a_warning() {
         let mut core = FencingCore::new(opts());
         let mut config = config1("mpatha", None);
         config.get_mut("mpatha").unwrap().dev_loss_tmo = Some("infinity".to_string());
         config.get_mut("mpatha").unwrap().transport = Transport::Fc;
-        // fast_io_fail_tmo 5 is active: no issue, one Info line.
+        let warning = Action::SetIssue {
+            key: "config_mpatha".to_string(),
+            level: IssueLevel::Warning,
+            message: "map mpatha: dev_loss_tmo is infinity: dead path devices are never removed, use a finite dev_loss_tmo".to_string(),
+        };
         assert_eq!(
             core.step(31_000, &Observation::Config(config.clone())),
-            vec![Action::Log {
-                level: IssueLevel::Info,
-                message: "map mpatha: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)".to_string(),
-            }]
+            vec![warning]
         );
         // Not repeated while the condition stays.
         assert_eq!(

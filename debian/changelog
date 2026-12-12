@@ -11,9 +11,10 @@ pve-san-fenced (0.5.0) unstable; urgency=medium
     (also when multipathd switched it off because it is not below the
     effective dev_loss_tmo) is CRITICAL; iSCSI recovery_tmo off is
     CRITICAL, recovery_tmo above 30 s and a disabled NOP-Out are
-    WARNINGs. dev_loss_tmo is no longer judged: multipathd raises it
-    itself and infinity is harmless while fast_io_fail_tmo is active
-    (one Info log line per map)
+    WARNINGs. A finite dev_loss_tmo is no longer judged (multipathd
+    raises it itself); FC dev_loss_tmo infinity is a WARNING because the
+    dead path devices are never removed (not reported when
+    no_path_retry queue makes multipathd set it)
   * Retain the multipathd config per map: a map without paths
     (vend/prod "##"), a failed config query or an empty reply no longer
     replaces the config; this fixes an escalation to the SysRq reset

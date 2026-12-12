@@ -22,18 +22,20 @@
 //!
 //! # Transport rules
 //!
-//! multipathd raises `dev_loss_tmo` itself (and tolerates infinity), so the
-//! configured `dev_loss_tmo` is not judged. What matters is that paths fail
-//! at all while a link is down:
+//! multipathd raises a low `dev_loss_tmo` itself, so a finite configured
+//! `dev_loss_tmo` is not judged. What matters is that paths fail at all
+//! while a link is down, and that dead path devices are removed eventually:
 //!
 //! - FC: `fast_io_fail_tmo` off (at runtime, or effectively when no runtime
 //!   data exists) is CRITICAL, paths then only fail after `dev_loss_tmo`.
+//! - FC: an infinite `dev_loss_tmo` is a WARNING: the dead path devices are
+//!   never removed and stay behind for LVM scans. Not reported when
+//!   `no_path_retry queue` makes multipathd set it (the queueing is the
+//!   finding then).
 //! - iSCSI: `recovery_tmo` off is CRITICAL, above 30 s and a disabled
 //!   NOP-Out (`ping_tmo`/`recv_tmo` 0) are WARNINGs.
 //! - Other transports: a non-numeric or missing `fast_io_fail_tmo`, or one
 //!   not below the effective `dev_loss_tmo`, is a WARNING.
-//! - `dev_loss_tmo` infinity with an active `fast_io_fail_tmo` is no finding
-//!   ([`dev_loss_infinite_but_harmless`], logged once by the core).
 //!
 //! Copyright (C) 2026 Bernd Zeimetz <bernd@bzed.de>
 //!
@@ -142,18 +144,25 @@ pub(crate) fn map_policy_issue(
 }
 
 /// FC: `fast_io_fail_tmo` off is CRITICAL, because the paths then only fail
-/// when `dev_loss_tmo` expires. The runtime rport values win; without any,
-/// the effective value computed from the config decides.
+/// when `dev_loss_tmo` expires; an infinite `dev_loss_tmo` is a WARNING,
+/// because the dead path devices are then never removed. The runtime rport
+/// values win; without any, the effective values computed from the config
+/// decide.
 fn fc_findings(config: &MapConfig, findings: &mut Findings) {
-    let rports: Vec<(&str, Option<&str>)> = config
+    let rports: Vec<(&str, Option<&str>, Option<&str>)> = config
         .path_timeouts
         .iter()
         .filter_map(|timeouts| match timeouts {
             PathTimeouts::FcRport {
                 rport,
+                dev_loss_tmo,
                 fast_io_fail_tmo,
                 ..
-            } => Some((rport.as_str(), fast_io_fail_tmo.as_deref())),
+            } => Some((
+                rport.as_str(),
+                dev_loss_tmo.as_deref(),
+                fast_io_fail_tmo.as_deref(),
+            )),
             PathTimeouts::IscsiSession { .. } => None,
         })
         .collect();
@@ -166,23 +175,45 @@ fn fc_findings(config: &MapConfig, findings: &mut Findings) {
     };
     const CONSEQUENCE: &str =
         "paths never fail while the link is down, no fencing until dev_loss_tmo expires";
+    const NEVER_REMOVED: &str = "dead path devices are never removed, use a finite dev_loss_tmo";
+    let computed_off = matches!(effective.fast_io_fail, FastIoFail::Off(_));
+    let computed_infinite = effective.dev_loss == DevLoss::Infinity;
+    let queue_configured = config
+        .no_path_retry
+        .as_deref()
+        .is_some_and(|value| value.eq_ignore_ascii_case("queue"));
     if rports.is_empty() {
-        if matches!(effective.fast_io_fail, FastIoFail::Off(_)) {
+        if computed_off {
             findings.critical(format!("fast_io_fail_tmo is off: {CONSEQUENCE}{not_below}"));
+        }
+        if computed_infinite && !queue_configured {
+            findings.warning(format!("dev_loss_tmo is infinity: {NEVER_REMOVED}"));
         }
         return;
     }
     // An unreadable attribute falls back to the computed value.
-    let computed_off = matches!(effective.fast_io_fail, FastIoFail::Off(_));
     let off: Vec<&str> = rports
         .iter()
-        .filter(|(_, fast)| fast.map_or(computed_off, |fast| fast.eq_ignore_ascii_case("off")))
-        .map(|(rport, _)| *rport)
+        .filter(|(_, _, fast)| fast.map_or(computed_off, |fast| fast.eq_ignore_ascii_case("off")))
+        .map(|(rport, _, _)| *rport)
         .collect();
     if !off.is_empty() {
         findings.critical(format!(
             "fast_io_fail_tmo is off on {}: {CONSEQUENCE}{not_below}",
             names(&off)
+        ));
+    }
+    let infinite: Vec<&str> = rports
+        .iter()
+        .filter(|(_, dev_loss, _)| {
+            dev_loss.map_or(computed_infinite, |value| value == SYSFS_DEV_LOSS_INFINITY)
+        })
+        .map(|(rport, _, _)| *rport)
+        .collect();
+    if !infinite.is_empty() && !queue_configured {
+        findings.warning(format!(
+            "dev_loss_tmo is infinity on {}: {NEVER_REMOVED}",
+            names(&infinite)
         ));
     }
 }
@@ -285,45 +316,6 @@ fn other_findings(config: &MapConfig, findings: &mut Findings) {
                 findings.warning(format!(
                     "fast_io_fail_tmo ({fast}s) is not below the effective dev_loss_tmo ({dev_loss}s)"
                 ));
-            }
-        }
-    }
-}
-
-/// Whether the map has an infinite `dev_loss_tmo` (configured, or raised by
-/// multipathd) while `fast_io_fail_tmo` is active: the dead path devices are
-/// then never removed, which is harmless because the paths fail through
-/// `fast_io_fail_tmo`. The core logs this once per map instead of raising an
-/// issue. Only FC maps qualify: iSCSI has no `dev_loss_tmo`, and for other
-/// transports the value is not known to apply.
-pub(crate) fn dev_loss_infinite_but_harmless(config: &MapConfig) -> bool {
-    match config.transport {
-        Transport::Iscsi | Transport::Other => false,
-        Transport::Fc => {
-            let rports: Vec<(Option<&str>, Option<&str>)> = config
-                .path_timeouts
-                .iter()
-                .filter_map(|timeouts| match timeouts {
-                    PathTimeouts::FcRport {
-                        dev_loss_tmo,
-                        fast_io_fail_tmo,
-                        ..
-                    } => Some((dev_loss_tmo.as_deref(), fast_io_fail_tmo.as_deref())),
-                    PathTimeouts::IscsiSession { .. } => None,
-                })
-                .collect();
-            let effective = effective_fc_timeouts(config);
-            let computed_infinite = effective.dev_loss == DevLoss::Infinity;
-            let computed_active = matches!(effective.fast_io_fail, FastIoFail::Seconds(_));
-            if rports.is_empty() {
-                computed_infinite && computed_active
-            } else {
-                // An unreadable attribute falls back to the computed value.
-                rports.iter().any(|(dev_loss, _)| {
-                    dev_loss.map_or(computed_infinite, |value| value == SYSFS_DEV_LOSS_INFINITY)
-                }) && rports.iter().all(|(_, fast)| {
-                    fast.map_or(computed_active, |value| !value.eq_ignore_ascii_case("off"))
-                })
             }
         }
     }
@@ -509,34 +501,45 @@ mod tests {
                 )
             )
         );
-        // An active fast_io_fail_tmo and an infinite dev_loss_tmo are fine.
-        let config = fc_config(Some("infinity"), Some("5"), Some("15"), &[]);
-        assert_eq!(map_policy_issue(None, &config), None);
-        assert!(dev_loss_infinite_but_harmless(&config));
     }
 
     #[test]
-    fn infinite_dev_loss_is_harmless_only_with_an_active_fast_io_fail() {
-        let runtime = &[("rport-6:0-0", "4294967295", "5")];
-        assert!(dev_loss_infinite_but_harmless(&fc_config(
+    fn fc_infinite_dev_loss_is_a_warning() {
+        const NEVER_REMOVED: &str =
+            "dead path devices are never removed, use a finite dev_loss_tmo";
+        // Configured, no runtime data.
+        let config = fc_config(Some("infinity"), Some("5"), Some("15"), &[]);
+        assert_eq!(
+            map_policy_issue(None, &config),
+            issue(
+                IssueLevel::Warning,
+                &format!("dev_loss_tmo is infinity: {NEVER_REMOVED}")
+            )
+        );
+        // The runtime rports win over the config, both ways.
+        let config = fc_config(
             None,
             Some("5"),
             Some("12"),
-            runtime
-        )));
-        // The runtime wins over the configured infinity.
-        assert!(!dev_loss_infinite_but_harmless(&fc_config(
+            &[
+                ("rport-6:0-0", "4294967295", "5"),
+                ("rport-7:0-0", "81", "5"),
+            ],
+        );
+        assert_eq!(
+            map_policy_issue(None, &config),
+            issue(
+                IssueLevel::Warning,
+                &format!("dev_loss_tmo is infinity on rport-6:0-0: {NEVER_REMOVED}")
+            )
+        );
+        let config = fc_config(
             Some("infinity"),
             Some("5"),
             Some("12"),
-            &[("rport-6:0-0", "66", "5")]
-        )));
-        assert!(!dev_loss_infinite_but_harmless(&fc_config(
-            None,
-            Some("off"),
-            Some("12"),
-            &[("rport-6:0-0", "4294967295", "off")]
-        )));
+            &[("rport-6:0-0", "66", "5")],
+        );
+        assert_eq!(map_policy_issue(None, &config), None);
         // Unreadable rport attributes fall back to the computed values.
         let mut unreadable = fc_config(Some("infinity"), Some("5"), Some("12"), &[]);
         unreadable.path_timeouts = vec![PathTimeouts::FcRport {
@@ -545,10 +548,26 @@ mod tests {
             dev_loss_tmo: None,
             fast_io_fail_tmo: None,
         }];
-        assert!(dev_loss_infinite_but_harmless(&unreadable));
+        assert_eq!(
+            map_policy_issue(None, &unreadable),
+            issue(
+                IssueLevel::Warning,
+                &format!("dev_loss_tmo is infinity on rport-6:0-0: {NEVER_REMOVED}")
+            )
+        );
+        // no_path_retry queue makes multipathd set infinity itself: the
+        // queueing is the finding, not the dev_loss_tmo.
+        let config = fc_config(
+            None,
+            Some("5"),
+            Some("queue"),
+            &[("rport-6:0-0", "4294967295", "5")],
+        );
+        assert_eq!(map_policy_issue(None, &config), None);
+        // Not judged on iSCSI.
         let mut iscsi = iscsi_config(&[]);
         iscsi.dev_loss_tmo = Some("infinity".to_string());
-        assert!(!dev_loss_infinite_but_harmless(&iscsi));
+        assert_eq!(map_policy_issue(None, &iscsi), None);
     }
 
     #[test]

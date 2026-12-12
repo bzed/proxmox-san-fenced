@@ -101,10 +101,12 @@ devices {
   path devices outlive the queueing (with a numeric `no_path_retry` N it is
   at least `t + t/60 + 5` seconds, `t` = N × `polling_interval`; 66 s for
   `no_path_retry 12`), and some built-in hwtable entries use `infinity`.
-  `infinity` is tolerated as long as `fast_io_fail_tmo` is active: the dead
-  path devices are then never removed, which is harmless because the paths
-  fail through `fast_io_fail_tmo`; the daemon logs it once per map and
-  raises no issue. The configured `dev_loss_tmo` is not judged.
+  A finite value is not judged. `infinity` is a WARNING on FC: fencing
+  still works as long as `fast_io_fail_tmo` is active (the paths fail
+  through it), but the dead path devices are never removed and stay behind
+  for LVM and other device scans. Set a finite value (or leave it unset) if
+  your array's hwtable entry uses `infinity`. Not reported when
+  `no_path_retry queue` makes multipathd set it.
 - **iSCSI**: there is no `dev_loss_tmo`. Paths fail after the NOP-Out probe
   (`node.conn[0].timeo.noop_out_interval` and `noop_out_timeout`, 5 s each
   by default) and the session `recovery_tmo` (multipathd sets it from

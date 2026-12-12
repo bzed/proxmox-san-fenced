@@ -30,7 +30,7 @@
 use std::path::PathBuf;
 
 use pve_san_fenced::fencing::{Action, EscalationReason, IssueLevel};
-use pve_san_fenced::record::{read_recording, replay};
+use pve_san_fenced::record::{read_recording, replay, Difference, ReplayResult};
 
 /// One recording directory: `<session>/<run>` below `test-data/recordings/`.
 fn recording_dir(name: &str) -> PathBuf {
@@ -48,6 +48,12 @@ fn fencing_decisions(name: &str) -> Vec<String> {
     let result = replay(&records, /*overrides*/ None).expect("the recording replays");
     assert_eq!(result.first_difference, None, "{name}: replay differs");
     assert!(!result.incomplete, "{name}: the recording has a seq gap");
+    decisions(&result)
+}
+
+/// The regenerated `Kill` and `Escalate` actions of a replay as (vmid or
+/// map, action kind) pairs.
+fn decisions(result: &ReplayResult) -> Vec<String> {
     result
         .actions
         .iter()
@@ -183,21 +189,38 @@ fn fcoe_2026_12_12_pr1_kills_the_vm_once_without_findings() {
 }
 
 #[test]
-fn fcoe_dev_loss_infinity_kills_once_and_only_logs_the_infinity() {
-    // dev_loss_tmo infinity with fast_io_fail_tmo 5: the paths fail, the
-    // kill happens, no status issue, one Info line.
+fn fcoe_dev_loss_infinity_kills_once_and_warns() {
+    // dev_loss_tmo infinity with fast_io_fail_tmo 5: the paths fail and the
+    // kill happens, but the dead path devices are never removed. The 0.5.0
+    // daemon that wrote the recording logged one Info line; the policy now
+    // raises a WARNING instead, which is the only difference of the replay.
     let name = "fcoe-lab-2026-12-12/20261212T004744Z-fenced-pr1-dlt-infinity-all-paths-240s";
+    let records = read_recording(&recording_dir(name)).expect("the recording reads");
+    let result = replay(&records, /*overrides*/ None).expect("the recording replays");
+    let warning = "map mpatha: dev_loss_tmo is infinity on rport-6:0-0, rport-7:0-0: dead path devices are never removed, use a finite dev_loss_tmo";
     assert_eq!(
-        fencing_decisions(name),
+        result.first_difference,
+        Some(Difference::Changed {
+            t_ms: 0,
+            expected: Action::Log {
+                level: IssueLevel::Info,
+                message: "map mpatha: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)".to_string(),
+            },
+            got: Action::SetIssue {
+                key: "config_mpatha".to_string(),
+                level: IssueLevel::Warning,
+                message: warning.to_string(),
+            },
+        })
+    );
+    assert!(!result.incomplete, "{name}: the recording has a seq gap");
+    assert_eq!(
+        decisions(&result),
         vec!["kill VM 100 on mpatha".to_string()]
     );
     assert_eq!(
         config_findings(name),
-        vec![(
-            IssueLevel::Info,
-            "map mpatha: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)"
-                .to_string()
-        )]
+        vec![(IssueLevel::Warning, warning.to_string())]
     );
 }
 
