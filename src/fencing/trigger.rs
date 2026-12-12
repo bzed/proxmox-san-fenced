@@ -335,6 +335,7 @@ mod tests {
             fast_io_fail_tmo: None,
             queue_without_daemon: None,
             transport: Transport::Other,
+            path_timeouts: Vec::new(),
         }
     }
 

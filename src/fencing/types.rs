@@ -51,10 +51,13 @@ pub struct CoreOptions {
     pub kill_timeout_ms: u64,
 }
 
-/// The multipathd transport a map runs over.
+/// The transport a map's path devices run over, derived from the sysfs
+/// symlinks of the map's slaves (`/rport-H:B-R/` names FC, `/sessionN/`
+/// names iSCSI).
 ///
 /// The trigger uses `Fc` and `Iscsi` (a ZFS filesystem is not an FC path,
-/// only iSCSI maps are); the config policy (Task 7) uses the rest.
+/// only iSCSI maps are); the config policy selects the timeout rules per
+/// transport, `Other` is anything not recognised.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Transport {
     /// A Fibre Channel map.
@@ -83,6 +86,40 @@ pub struct MapConfig {
     pub queue_without_daemon: Option<bool>,
     /// The transport of the map.
     pub transport: Transport,
+    /// The runtime transport timeouts read from sysfs, one entry per FC
+    /// rport or iSCSI session behind the map. Empty when they are unknown
+    /// (no sysfs, a recording made before this field existed).
+    #[serde(default)]
+    pub path_timeouts: Vec<PathTimeouts>,
+}
+
+/// The runtime timeouts of one transport endpoint behind a map, as the raw
+/// sysfs attribute strings (`None` when the attribute could not be read).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PathTimeouts {
+    /// An FC remote port (`/sys/class/fc_remote_ports/<rport>`).
+    FcRport {
+        /// The rport name, e.g. `rport-6:0-0`.
+        rport: String,
+        /// The `port_state` attribute, e.g. `Online` or `Blocked`.
+        port_state: Option<String>,
+        /// The `dev_loss_tmo` attribute (`4294967295` is infinity).
+        dev_loss_tmo: Option<String>,
+        /// The `fast_io_fail_tmo` attribute (`off` when disabled).
+        fast_io_fail_tmo: Option<String>,
+    },
+    /// An iSCSI session (`/sys/class/iscsi_session/<session>`) with the
+    /// NOP-Out timeouts of its connection.
+    IscsiSession {
+        /// The session name, e.g. `session2`.
+        session: String,
+        /// The `recovery_tmo` attribute of the session.
+        recovery_tmo: Option<String>,
+        /// The `ping_tmo` attribute of the connection.
+        ping_tmo: Option<String>,
+        /// The `recv_tmo` attribute of the connection.
+        recv_tmo: Option<String>,
+    },
 }
 
 impl MapConfig {

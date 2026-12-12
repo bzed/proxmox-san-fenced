@@ -35,5 +35,5 @@ pub use map::{
 };
 pub use types::{
     Action, CoreOptions, EscalationReason, IssueLevel, KillOutcome, Liveness, MapConfig,
-    Observation, Transport,
+    Observation, PathTimeouts, Transport,
 };

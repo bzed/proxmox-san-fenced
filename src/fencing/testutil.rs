@@ -164,6 +164,7 @@ pub(crate) fn config1(name: &str, no_path_retry: Option<&str>) -> BTreeMap<Strin
             fast_io_fail_tmo: Some("5".to_string()),
             queue_without_daemon: None,
             transport: Transport::Other,
+            path_timeouts: Vec::new(),
         },
     );
     configs

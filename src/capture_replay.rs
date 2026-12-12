@@ -334,6 +334,7 @@ pub(crate) fn config_from_capture(
             fast_io_fail_tmo: merged.fast_io_fail_tmo,
             queue_without_daemon: queue_without_daemon(&runtime_text),
             transport: Transport::Iscsi,
+            path_timeouts: Vec::new(),
         },
     );
     Ok((configs, runtime_text))

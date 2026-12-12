@@ -149,6 +149,7 @@ mod tests {
             fast_io_fail_tmo: Some("5".to_string()),
             queue_without_daemon: None,
             transport: Transport::Other,
+            path_timeouts: Vec::new(),
         }
     }
 

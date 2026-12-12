@@ -406,6 +406,7 @@ pub fn map_configs(
                 fast_io_fail_tmo: merged.fast_io_fail_tmo,
                 queue_without_daemon: merged.queue_without_daemon,
                 transport: map_transport(map, sys_root),
+                path_timeouts: Vec::new(),
             },
         );
     }
