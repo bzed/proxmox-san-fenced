@@ -1,0 +1,8 @@
+{"t_ms":39212,"event":"fc-port-state","port":"rport-6:0-0","from":"Online","to":"Blocked"}
+{"t_ms":39212,"event":"fc-port-state","port":"rport-7:0-0","from":"Online","to":"Blocked"}
+{"t_ms":22210,"event":"probe-blocked","source":"vgs_json"}
+{"t_ms":22210,"event":"probe-blocked","source":"vgs_pvestatd"}
+{"t_ms":321212,"event":"fc-port-state","port":"rport-6:0-0","from":"Blocked","to":"Online"}
+{"t_ms":321212,"event":"fc-port-state","port":"rport-7:0-0","from":"Blocked","to":"Online"}
+{"t_ms":322212,"event":"probe-recovered","source":"vgs_pvestatd"}
+{"t_ms":322212,"event":"probe-recovered","source":"vgs_json"}

@@ -1,0 +1,20 @@
+2026-12-12T00:42:59.017Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:42:59.032Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T00:42:59.047Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T00:42:59.061Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T00:42:59.241Z multipath.conf variant pr1 installed, multipathd reconfigured
+2026-12-12T00:42:59.978Z ready: 2 paths active, VM 100 running as PID 3165
+2026-12-12T00:43:00.252Z capture started: scenario fenced-pr1-all-paths-kill-off pid 3396 args: --stop-when-settled
+2026-12-12T00:43:00.439Z pve-san-fenced started (live mode) pid 3448, recording to /root/captures/fenced-pr1-all-paths-kill-off.fenced/recording
+2026-12-12T00:43:20.468Z link target path-a (san-target 52:54:00:15:01:10) down
+2026-12-12T00:43:20.493Z link target path-b (san-target 52:54:00:15:02:10) down
+2026-12-12T00:46:20.516Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:46:20.533Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T00:47:00.811Z pve-san-fenced stopped: 0
+OK - Daemon is running normally (poll_interval=5s) (recording=/root/captures/fenced-pr1-all-paths-kill-off.fenced/recording)
+2026-12-12T00:47:00.986Z capture stopped by itself
+2026-12-12T00:47:01.195Z link target path-a (san-target 52:54:00:15:01:10) up
+2026-12-12T00:47:01.209Z link target path-b (san-target 52:54:00:15:02:10) up
+2026-12-12T00:47:01.224Z link pve path-a (pve-node 52:54:00:15:01:20) up
+2026-12-12T00:47:01.236Z link pve path-b (pve-node 52:54:00:15:02:20) up
+2026-12-12T00:47:01.688Z fetched to /var/tmp/pvesan-lab/captures/20261212T004300Z-fenced-pr1-all-paths-kill-off

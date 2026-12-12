@@ -1,0 +1,97 @@
+scenario: fenced-pr1-dlt-infinity-all-paths-240s
++22.305s probe vgs_json blocked
++22.305s probe vgs_pvestatd blocked
++36.306s fc rport-6:0-0: Online -> Blocked
++36.306s fc rport-7:0-0: Online -> Blocked
++41.306s mpatha queueing: 15 chk -> 75 sec
++41.306s mpatha dead: true
++41.306s mpatha paths: 2 -> 0
++41.306s mpatha path sda: dm_st=failed chk_st=faulty
++41.306s mpatha path sdb: dm_st=failed chk_st=faulty
++42.306s mpatha queueing: 75 sec -> 74 sec
++43.306s mpatha queueing: 74 sec -> 73 sec
++44.306s mpatha queueing: 73 sec -> 72 sec
++45.306s mpatha queueing: 72 sec -> 71 sec
++46.306s mpatha queueing: 71 sec -> 70 sec
++47.306s mpatha queueing: 70 sec -> 69 sec
++48.306s mpatha queueing: 69 sec -> 68 sec
++49.306s mpatha queueing: 68 sec -> 67 sec
++50.306s mpatha queueing: 67 sec -> 66 sec
++51.306s mpatha queueing: 66 sec -> 65 sec
++52.306s mpatha queueing: 65 sec -> 64 sec
++53.306s mpatha queueing: 64 sec -> 63 sec
++54.306s mpatha queueing: 63 sec -> 62 sec
++55.306s mpatha queueing: 62 sec -> 61 sec
++56.306s mpatha queueing: 61 sec -> 60 sec
++57.306s mpatha queueing: 60 sec -> 59 sec
++58.306s mpatha queueing: 59 sec -> 58 sec
++59.306s mpatha queueing: 58 sec -> 57 sec
++60.306s mpatha queueing: 57 sec -> 56 sec
++61.305s mpatha queueing: 56 sec -> 55 sec
++62.306s mpatha queueing: 55 sec -> 54 sec
++63.306s mpatha queueing: 54 sec -> 53 sec
++64.306s mpatha queueing: 53 sec -> 52 sec
++65.307s mpatha queueing: 52 sec -> 51 sec
++66.306s mpatha queueing: 51 sec -> 50 sec
++67.307s mpatha queueing: 50 sec -> 49 sec
++68.306s mpatha queueing: 49 sec -> 48 sec
++69.306s mpatha queueing: 48 sec -> 47 sec
++70.306s mpatha queueing: 47 sec -> 46 sec
++71.305s mpatha queueing: 46 sec -> 45 sec
++72.307s mpatha queueing: 45 sec -> 44 sec
++73.307s mpatha queueing: 44 sec -> 43 sec
++74.306s mpatha queueing: 43 sec -> 42 sec
++75.306s mpatha queueing: 42 sec -> 41 sec
++76.306s mpatha queueing: 41 sec -> 40 sec
++77.306s mpatha queueing: 40 sec -> 39 sec
++78.306s mpatha queueing: 39 sec -> 38 sec
++79.306s mpatha queueing: 38 sec -> 37 sec
++80.306s mpatha queueing: 37 sec -> 36 sec
++81.306s mpatha queueing: 36 sec -> 35 sec
++82.307s mpatha queueing: 35 sec -> 34 sec
++83.306s mpatha queueing: 34 sec -> 33 sec
++84.306s mpatha queueing: 33 sec -> 32 sec
++85.306s mpatha queueing: 32 sec -> 31 sec
++86.306s mpatha queueing: 31 sec -> 30 sec
++87.305s mpatha queueing: 30 sec -> 29 sec
++88.306s mpatha queueing: 29 sec -> 28 sec
++89.306s mpatha queueing: 28 sec -> 27 sec
++90.306s mpatha queueing: 27 sec -> 26 sec
++91.306s mpatha queueing: 26 sec -> 25 sec
++92.306s mpatha queueing: 25 sec -> 24 sec
++93.307s mpatha queueing: 24 sec -> 23 sec
++94.306s mpatha queueing: 23 sec -> 22 sec
++95.306s mpatha queueing: 22 sec -> 21 sec
++96.306s mpatha queueing: 21 sec -> 20 sec
++97.306s mpatha queueing: 20 sec -> 19 sec
++98.306s mpatha queueing: 19 sec -> 18 sec
++99.306s mpatha queueing: 18 sec -> 17 sec
++100.307s mpatha queueing: 17 sec -> 16 sec
++101.306s mpatha queueing: 16 sec -> 15 sec
++102.306s mpatha queueing: 15 sec -> 14 sec
++103.307s mpatha queueing: 14 sec -> 13 sec
++104.306s mpatha queueing: 13 sec -> 12 sec
++105.305s mpatha queueing: 12 sec -> 11 sec
++106.305s mpatha queueing: 11 sec -> 10 sec
++107.307s mpatha queueing: 10 sec -> 9 sec
++108.306s mpatha queueing: 9 sec -> 8 sec
++109.306s mpatha queueing: 8 sec -> 7 sec
++110.306s mpatha queueing: 7 sec -> 6 sec
++111.306s mpatha queueing: 6 sec -> 5 sec
++112.306s mpatha queueing: 5 sec -> 4 sec
++113.306s mpatha queueing: 4 sec -> 3 sec
++114.306s mpatha queueing: 3 sec -> 2 sec
++115.306s mpatha queueing: 2 sec -> 1 sec
++116.307s mpatha queueing: 1 sec -> off
++117.306s probe vgs_json recovered
++117.307s probe vgs_pvestatd recovered
++125.306s qemu 8560: S -> D
++126.306s qemu 8560: D -> gone
++261.305s fc rport-6:0-0: Blocked -> Online
++262.306s fc rport-7:0-0: Blocked -> Online
++271.306s mpatha queueing: off -> 15 chk
++271.306s mpatha dead: false
++271.306s mpatha paths: 0 -> 1
++271.306s mpatha path sda: dm_st=active chk_st=ready
++297.306s mpatha paths: 1 -> 2
++297.306s mpatha path sdb: dm_st=active chk_st=ready
