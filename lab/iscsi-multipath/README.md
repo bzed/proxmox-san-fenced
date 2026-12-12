@@ -132,7 +132,7 @@ Check the result on the node: `./lssh pve 'multipathd show topology; iscsiadm -m
 ## Running scenarios and fetching results
 
 ```sh
-./run-scenario.sh <1-21>
+./run-scenario.sh <1-24>
 ```
 
 The driver runs on the host: it brings all links up, installs the
@@ -155,7 +155,10 @@ does), let the capture settle, and the next run restarts VM 100 (`qm start`).
 Recorded sets go to `test-data/captures/`, one directory per session with a
 `README.md` that lists the runs, their timelines and how they cover the
 "Required test data" items. `test-data/captures/iscsi-lab-2026-12-07/` is
-the first set, `iscsi-lab-2026-12-09/` holds scenarios 16-21.
+the first set, `iscsi-lab-2026-12-09/` holds scenarios 16-21,
+`fcoe-lab-2026-12-11/` and `fcoe-lab-2026-12-12/` the FCoE runs (the latter
+scenarios 20, 22 and 23 with the 0.5.0 daemon) and `iscsi-lab-2026-12-12/`
+scenarios 24 and 1.
 The files the driver adds (`operator-actions.log`, `iscsi-sessions.log`,
 `iscsiadm-session-P3.txt`, `fc-state.log`, `fc-sysfs.txt`,
 `capture-stdout.log`) are not anonymized; they only
@@ -295,14 +298,13 @@ With the **iSCSI transport**:
   devices are never removed (they stay `transport-offline`), so the maps and
   their paths never vanish; only path states change. **With FCoE `dev_loss_tmo`
   applies and the path devices are removed.**
-- **`vgs` stays blocked longer than on the production SAN.** With queueing
-  active, `vgs` blocks until queueing ends or a path returns. The
-  production FC installation runs with a low `dev_loss_tmo` and a low
-  `no_path_retry`: queueing ends after `no_path_retry x polling_interval`,
-  queued I/O fails, and `dev_loss_tmo` removes the path devices. So on a
-  default Proxmox VE installation `vgs` returns at some point. The iSCSI lab
-  reproduces the queueing part, but not the device removal; the FCoE lab does
-  both.
+- **`vgs` blocks until the queueing ends.** With queueing active, `vgs`
+  blocks until queueing ends or a path returns; it returns because queueing
+  ends after `no_path_retry x polling_interval` and the queued I/O fails,
+  not because `dev_loss_tmo` removes the path devices (the FC paths fail
+  through `fast_io_fail_tmo` and the queueing starts at the last path
+  failure). The iSCSI lab reproduces this; the FCoE lab additionally
+  reproduces the device removal after `dev_loss_tmo`.
 - Path devices are `sd*` behind iSCSI sessions; their order (sda/sdb) is not
   stable across boots.
 - The link state of the LIO ports is not visible to the initiator. A cut on
@@ -330,7 +332,8 @@ HBA), but it is not a fabric. What still differs, see
   signal in milliseconds). An initiator-side cut is seen as carrier loss
   (`Linkdown`) at once.
 - `dev_loss_tmo` is not the configured one but is raised by multipathd to
-  `no_path_retry x polling_interval + 6`.
+  `t + t/60 + 5` with `t = no_path_retry x polling_interval` (multipath-tools
+  0.11.1 `sysfs_set_rport_tmo`).
 - Only one rport per path (no other VN2VN nodes); `speed` is `unknown`.
 
 ## FCoE transport
@@ -444,14 +447,20 @@ without them: `fast_io_fail_tmo 5`, `dev_loss_tmo` as below.
 
 | variant | in the variant | node ends up with `dev_loss_tmo` / `fast_io_fail_tmo` |
 |---------|----------------|--------------------------------------------------------|
-| `recommended`, `queue`, `fail`, `features`, `qwd`, `unset` | none | 66 / 5 (`no_path_retry 12` x `polling_interval 5` + 6) |
+| `recommended`, `features`, `qwd` | none | 66 / 5 (`no_path_retry 12`, `t = 60`: 60 + 1 + 5) |
+| `queue` | none | not measured; per the source infinity (`4294967295`) / 5 |
+| `fail`, `unset` | none | not measured; per the source the kernel default / 5 |
 | `fastio2`, `fastio2-fail` | `fast_io_fail_tmo 2` | not measured, same rule / 2 |
 | `pr1` | `dev_loss_tmo 30`, `fast_io_fail_tmo 5`, `no_path_retry 15` | **81** / 5 |
 
-multipathd raises `dev_loss_tmo` when it is lower than the queueing time
-(`no_path_retry x polling_interval` = 75 s for `pr1`, plus 6 s; this is the
-rule that fits both measured values, not taken from its source): the 30 s of
-the `pr1` variant never reach the rport. This is visible in the baseline of
+multipathd raises `dev_loss_tmo` to at least `t + t/60 + 5` with
+`t = no_path_retry x polling_interval` (75 s for `pr1`: 75 + 1 + 5 = 81;
+`sysfs_set_rport_tmo` in multipath-tools 0.11.1, which the measured 66 and 81
+confirm): the 30 s of the `pr1` variant never reach the rport. With
+`no_path_retry queue` multipathd sets infinity (`4294967295`); if
+`fast_io_fail_tmo` is not below the effective `dev_loss_tmo` it switches
+`fast_io_fail_tmo` off, and with `fast_io_fail_tmo off` it limits a
+`dev_loss_tmo` above 600 to 600 (scenarios 22 and 23). This is visible in the baseline of
 every capture (`baseline/sys/class/fc_remote_ports/*/dev_loss_tmo`).
 
 Measured on 2026-12-11 (all times from the cut, host clock):
