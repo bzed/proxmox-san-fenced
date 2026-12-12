@@ -50,14 +50,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use libpve_san::Discovery;
 
+use super::config_store::ConfigStore;
 use super::kills::KillTracker;
 use super::map::MultipathMap;
 use super::pid_watch::PidWatch;
 use super::policy;
 use super::trigger::{next_phase, MapPhase, PendingFire};
-use super::types::{
-    Action, CoreOptions, IssueLevel, KillOutcome, Liveness, MapConfig, Observation,
-};
+use super::types::{Action, CoreOptions, IssueLevel, KillOutcome, Liveness, Observation};
 
 /// The pure decision core of the SAN fencer.
 ///
@@ -69,8 +68,8 @@ pub struct FencingCore {
     pub(super) opts: CoreOptions,
     /// The phase of every monitored map, keyed by map name.
     pub(super) map_phases: BTreeMap<String, MapPhase>,
-    /// The last merged multipathd config, keyed by map name.
-    map_configs: BTreeMap<String, MapConfig>,
+    /// The retained merged multipathd config, keyed by map name.
+    map_configs: ConfigStore,
     /// The last successful `show maps json` reply, keyed by map name; the
     /// config policy evaluates the runtime queueing state against it.
     last_maps: BTreeMap<String, MultipathMap>,
@@ -106,7 +105,7 @@ impl FencingCore {
         Self {
             opts,
             map_phases: BTreeMap::new(),
-            map_configs: BTreeMap::new(),
+            map_configs: ConfigStore::default(),
             last_maps: BTreeMap::new(),
             last_discovery: None,
             killers: KillTracker::default(),
@@ -179,7 +178,7 @@ impl FencingCore {
                 actions
             }
             Observation::Config(configs) => {
-                self.map_configs = configs.clone();
+                self.map_configs.update(configs, &self.last_maps);
                 self.config_issue_actions()
             }
             Observation::Discovery(Ok(discovery)) => self.step_discovery(now_ms, discovery),
@@ -313,6 +312,7 @@ impl FencingCore {
         for name in forgotten {
             self.map_phases.remove(&name);
             self.pending_fires.remove(&name);
+            self.map_configs.forget(&name);
             actions.push(Action::ClearIssue {
                 key: format!("map_{name}"),
             });
@@ -328,7 +328,7 @@ impl FencingCore {
     fn config_issue_actions(&mut self) -> Vec<Action> {
         let mut actions = Vec::new();
         let mut issues: BTreeMap<String, (IssueLevel, String)> = BTreeMap::new();
-        for (name, config) in &self.map_configs {
+        for (name, config) in self.map_configs.iter() {
             if let Some(issue) = policy::map_policy_issue(self.last_maps.get(name), config) {
                 issues.insert(format!("config_{name}"), (issue.level, issue.message));
             }
@@ -673,6 +673,100 @@ mod tests {
     }
 
     #[test]
+    fn empty_config_while_multipathd_down_keeps_the_config_deadline() {
+        // The driver feeds `Config({})` after every failed poll (no maps, no
+        // config text): the retained config must keep deciding the kill, the
+        // map must not escalate for a missing queue time.
+        let mut core = FencingCore::new(opts());
+        let mut config = config1("mpatha", Some("12"));
+        config.get_mut("mpatha").unwrap().polling_interval_s = Some(5);
+        assert_eq!(core.step(30_000, &Observation::Config(config)), Vec::new());
+        assert_eq!(
+            core.step(31_000, &Observation::Discovery(Ok(discovery_100()))),
+            Vec::new()
+        );
+        let dead_unknown: Vec<MultipathMap> = ["mpatha", "mpathb", "mpathc"]
+            .iter()
+            .map(|name| map(name, None, *name != "mpatha"))
+            .collect();
+        assert_eq!(
+            core.step(35_000, &Observation::Maps(Ok(dead_unknown))),
+            Vec::new()
+        );
+        for t in (40_000..100_000).step_by(5_000) {
+            let down = core.step(t, &Observation::Maps(Err("connection refused".to_string())));
+            if t == 40_000 {
+                assert_eq!(
+                    down,
+                    vec![Action::SetIssue {
+                        key: "multipathd".to_string(),
+                        level: IssueLevel::Critical,
+                        message: "multipathd unreachable: connection refused".to_string(),
+                    }]
+                );
+            } else {
+                assert_eq!(down, Vec::new(), "no action at {t}");
+            }
+            assert_eq!(
+                core.step(t, &Observation::Config(BTreeMap::new())),
+                Vec::new(),
+                "an empty config at {t} changes nothing"
+            );
+        }
+        assert_eq!(
+            core.step(
+                100_000,
+                &Observation::Maps(Err("connection refused".to_string()))
+            ),
+            vec![Action::Kill {
+                vmid: 100,
+                process: QemuProcess {
+                    pid: 1000,
+                    start_time: 100,
+                },
+                map: "mpatha".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn vanished_failing_map_keeps_its_config() {
+        let mut core = FencingCore::new(opts());
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
+        let issue = Action::SetIssue {
+            key: "config_mpatha".to_string(),
+            level: IssueLevel::Warning,
+            message: "map mpatha: no_path_retry fail: VMs get I/O errors before they are killed"
+                .to_string(),
+        };
+        assert_eq!(
+            core.step(
+                31_000,
+                &Observation::Config(config1("mpatha", Some("fail")))
+            ),
+            vec![issue.clone()]
+        );
+        // The map is dead (Failing), then disappears from the reply: its
+        // config, and with it the policy issue, stays.
+        assert_eq!(
+            core.step(35_000, &Observation::Maps(Ok(reply("mpatha")))),
+            Vec::new()
+        );
+        let vanished: Vec<MultipathMap> = reply("mpatha").into_iter().skip(1).collect();
+        assert_eq!(
+            core.step(40_000, &Observation::Maps(Ok(vanished))),
+            Vec::new()
+        );
+        assert_eq!(
+            core.step(41_000, &Observation::Config(BTreeMap::new())),
+            Vec::new()
+        );
+    }
+
+    #[test]
     fn config_queue_not_active_warns() {
         let mut core = FencingCore::new(opts());
         // The runtime shows a numeric countdown (not queueing forever).
@@ -754,6 +848,12 @@ mod tests {
     #[test]
     fn config_fail_zero_warns() {
         let mut core = FencingCore::new(opts());
+        // A maps reply first: the map's device identity is known, so a new
+        // config replaces the retained one.
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
         // no_path_retry fail: the VMs see I/O errors before the kill.
         assert_eq!(
             core.step(
@@ -799,6 +899,12 @@ mod tests {
     #[test]
     fn fast_io_fail_tmo_checks() {
         let mut core = FencingCore::new(opts());
+        // A maps reply first: the map's device identity is known, so a new
+        // config replaces the retained one.
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
         // Not numeric: the old check is kept.
         let mut config = config1("mpatha", None);
         config.get_mut("mpatha").unwrap().fast_io_fail_tmo = Some("off".to_string());

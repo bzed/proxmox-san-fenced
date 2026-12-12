@@ -16,6 +16,7 @@
 //! - [`FencingCore::step`] is deterministic: the same observation sequence
 //!   and timestamps always produce the same actions.
 
+mod config_store;
 mod core;
 mod discovery;
 mod episodes;
