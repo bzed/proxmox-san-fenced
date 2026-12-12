@@ -189,6 +189,19 @@ Common capture options: `--interval 1 --slow-interval 5 --probe-timeout 30`.
 | 19 | fenced-all-paths-recover | recommended | like 2, `pve-san-fenced` **live**, nothing may be killed; daemon stopped at t=120 | no |
 | 20 | fenced-pr1-all-paths-kill-off | pr1 | like 16 with the PR #1 `multipath.conf` (`no_path_retry 15`: 75 s queueing) | daemon |
 | 21 | fenced-pr1-all-paths-recover | pr1 | like 19 with the PR #1 `multipath.conf` | no |
+| 22 | fenced-pr1-dlt-infinity-all-paths-240s | pr1-dlt-infinity | FCoE: cut A+B at t=20 for 240 s (restore t=260), daemon **live**, stopped at t=330 | daemon |
+| 23 | fenced-pr1-ffio-off-all-paths-300s | pr1-dlt-infinity-ffio-off | FCoE: cut A+B at t=20 for 300 s (restore t=320), daemon **live**, stopped at t=390 | daemon |
+| 24 | fenced-iscsi-noop-off-all-paths-300s | recommended + NOP-Out 0/0 | iSCSI only: cut A+B at t=20 for 300 s (restore t=320), daemon **live**, stopped at t=390; NOP-Out 5/5 restored on exit | daemon |
+
+Scenarios 22-24 answer "what if `dev_loss_tmo` is `infinity`" (22),
+"`fast_io_fail_tmo off`" (23, multipathd then limits `dev_loss_tmo` to 600:
+`rport-6:0-0: limiting dev_loss_tmo to 600, since fast_io_fail is not set`) and
+"no iSCSI NOP-Outs" (24). 22 and 23 need the FCoE transport, 24 the iSCSI
+transport; each logs the transport timers before the cut and saves the
+multipathd and kernel journal as `fenced/multipathd-journal.log` and
+`fenced/kernel-journal.log` (the multipathd lines about `dev_loss_tmo` are
+written when the variant is installed, before the capture starts: see
+`journalctl -u multipathd` on the node).
 
 Scenarios 11-13 compare shorter device timeouts. They set `fast_io_fail_tmo 2`
 in the `devices` entry; multipathd applies it to iSCSI as the session
@@ -223,6 +236,7 @@ configuration in `test-data` (a `HUAWEI XSG1` device entry), the variants set
 `fail`, `features` (recommended + `overrides { features "1 queue_if_no_path" }`),
 `qwd` (recommended + `queue_without_daemon yes`), `fastio2` and
 `fastio2-fail` (recommended and fail, each with `fast_io_fail_tmo 2`), and
+`pr1-dlt-infinity` and `pr1-dlt-infinity-ffio-off` (`pr1` with `dev_loss_tmo infinity`, the second also with `fast_io_fail_tmo off`; scenarios 22 and 23), and
 `pr1` (the PR #1 review test case: a production-style configuration with
 `find_multipaths "strict"`, `group_by_prio`, `no_path_retry 15`,
 `dev_loss_tmo 30` and `fast_io_fail_tmo 5`). `run-scenario.sh` copies the

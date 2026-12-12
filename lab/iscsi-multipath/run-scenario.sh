@@ -1,6 +1,6 @@
 #!/bin/bash
 # Drive one capture scenario of RUNBOOK.md from the host.
-# usage: run-scenario.sh <1-21>
+# usage: run-scenario.sh <1-24>
 # Runs as the normal user on the host, never needs root here. Results end up
 # in <lab dir>/captures/<run dir>/ with operator-actions.log and a 1 s
 # transport state log added next to the pve-san-capture output: with the
@@ -212,6 +212,27 @@ short_timeouts() {
 	esac
 }
 
+# log_timers: log the transport timers the node really has (rports with FCoE,
+# iSCSI sessions/connections otherwise).
+log_timers() {
+	case $TRANSPORT in
+	iscsi) log_action "$1 iSCSI ping_tmo/recv_tmo/recovery_tmo: $(pve "grep -H . /sys/class/iscsi_connection/*/ping_tmo /sys/class/iscsi_connection/*/recv_tmo /sys/class/iscsi_session/*/recovery_tmo 2>&1 | sed 's#/sys/class/##' | tr '\n' ' '")" ;;
+	fcoe) log_action "$1 rport timers: $(pve "grep -H . /sys/class/fc_remote_ports/rport-*/{port_state,dev_loss_tmo,fast_io_fail_tmo} 2>&1 | sed 's#/sys/class/fc_remote_ports/##' | tr '\n' ' '")" ;;
+	esac
+}
+
+# restore_variant: put the default multipath.conf variant back on exit.
+restore_variant() {
+	pve "cp /root/mpconf/$MPATH_VARIANT.conf /etc/multipath.conf && multipathd reconfigure >/dev/null"
+	log_action "multipath.conf variant $MPATH_VARIANT restored"
+}
+
+# save_mpath_journal: multipathd journal since the capture start, into the
+# fenced/ directory (call before finish).
+save_mpath_journal() {
+	pve "journalctl -u multipathd --no-pager -o short-iso-precise --since @$T0 >$FENCED_DIR/multipathd-journal.log 2>&1; journalctl -k --no-pager -o short-iso-precise --since @$T0 >$FENCED_DIR/kernel-journal.log 2>&1"
+}
+
 # Scenarios 14-15: LVM without the sd filter; the filter and the default
 # multipath variant are restored afterwards.
 no_lvm_filter() {
@@ -400,8 +421,58 @@ case "${1:-}" in
 	at 120; stop_fenced
 	finish 300
 	;;
+22)
+	# Question A (FCoE): the pr1 variant with dev_loss_tmo infinity, both
+	# paths cut 240 s, daemon live. Does vgs block longer than detection +
+	# queueing, are the path devices ever removed?
+	trap restore_variant EXIT
+	prepare pr1-dlt-infinity
+	log_timers "before the cut:"
+	start_capture fenced-pr1-dlt-infinity-all-paths-240s --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 140; log_timers "cut +120 s:"
+	at 260; link target a up; link target b up
+	at 330; stop_fenced
+	save_mpath_journal
+	finish 600
+	;;
+23)
+	# Question B (FCoE): dev_loss_tmo infinity and fast_io_fail_tmo off, both
+	# paths cut 300 s, daemon live.
+	trap restore_variant EXIT
+	prepare pr1-dlt-infinity-ffio-off
+	log_timers "before the cut:"
+	start_capture fenced-pr1-ffio-off-all-paths-300s --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 140; log_timers "cut +120 s:"
+	at 320; link target a up; link target b up
+	at 390; stop_fenced
+	save_mpath_journal
+	finish 660
+	;;
+24)
+	# Question C (iSCSI): NOP-Outs disabled (interval 0, timeout 0), the
+	# recommended variant, both paths cut 300 s, daemon live. VM 100 writes
+	# 1 MiB with fsync every second (diskload.service), so I/O is outstanding.
+	# The NOP-Out timers and the variant are restored on exit.
+	[ "$TRANSPORT" = iscsi ] || { echo "scenario 24 needs the iSCSI transport (switch-transport.sh iscsi)" >&2; exit 1; }
+	trap 'iscsi_noop "$ISCSI_NOOP_OUT_INTERVAL" "$ISCSI_NOOP_OUT_TIMEOUT"; log_timers "restored:"; restore_variant' EXIT
+	prepare recommended
+	log_timers "NOP-Out 5/5 (comparison):"
+	iscsi_noop 0 0
+	log_timers "NOP-Out disabled:"
+	start_capture fenced-iscsi-noop-off-all-paths-300s --stop-when-settled
+	start_fenced live
+	at 20; link target a down; link target b down
+	at 320; link target a up; link target b up
+	at 390; stop_fenced
+	save_mpath_journal
+	finish 660
+	;;
 *)
-	echo "usage: $0 <1-21>" >&2
+	echo "usage: $0 <1-24>" >&2
 	exit 2
 	;;
 esac
