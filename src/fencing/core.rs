@@ -90,6 +90,9 @@ pub struct FencingCore {
     /// (`config_<name>`); the diff against the new evaluation drives the
     /// SetIssue/ClearIssue actions.
     config_issues: BTreeMap<String, (IssueLevel, String)>,
+    /// The maps whose harmless `dev_loss_tmo` infinity was already logged;
+    /// the Info line is emitted when a map enters the set.
+    infinity_logged: BTreeSet<String>,
     /// The discovery warnings currently reported, keyed by issue key
     /// (`unprotected_<vmid>`).
     pub(super) unprotected: BTreeMap<String, String>,
@@ -113,6 +116,7 @@ impl FencingCore {
             escalation_fired: false,
             pid_watch: PidWatch::new(),
             config_issues: BTreeMap::new(),
+            infinity_logged: BTreeSet::new(),
             unprotected: BTreeMap::new(),
             multipathd_down: false,
         }
@@ -348,6 +352,21 @@ impl FencingCore {
             }
         }
         self.config_issues = issues;
+        let infinite: BTreeSet<String> = self
+            .map_configs
+            .iter()
+            .filter(|(_, config)| policy::dev_loss_infinite_but_harmless(config))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in infinite.difference(&self.infinity_logged) {
+            actions.push(Action::Log {
+                level: IssueLevel::Info,
+                message: format!(
+                    "map {name}: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)"
+                ),
+            });
+        }
+        self.infinity_logged = infinite;
         actions
     }
 }
@@ -358,7 +377,7 @@ mod tests {
     use crate::fencing::testutil::{
         config1, discovery, discovery_100, map, opts, pid_listing, reply, reply_dead, reply_with,
     };
-    use crate::fencing::Transport;
+    use crate::fencing::{PathTimeouts, Transport};
     use libpve_san::QemuProcess;
 
     #[test]
@@ -830,17 +849,50 @@ mod tests {
     }
 
     #[test]
-    fn dev_loss_infinity_warns_on_fc() {
+    fn dev_loss_infinity_on_fc_logs_once_without_issue() {
         let mut core = FencingCore::new(opts());
         let mut config = config1("mpatha", None);
         config.get_mut("mpatha").unwrap().dev_loss_tmo = Some("infinity".to_string());
         config.get_mut("mpatha").unwrap().transport = Transport::Fc;
+        // fast_io_fail_tmo 5 is active: no issue, one Info line.
+        assert_eq!(
+            core.step(31_000, &Observation::Config(config.clone())),
+            vec![Action::Log {
+                level: IssueLevel::Info,
+                message: "map mpatha: dev_loss_tmo infinity, dead path devices are never removed (harmless while fast_io_fail_tmo is active)".to_string(),
+            }]
+        );
+        // Not repeated while the condition stays.
+        assert_eq!(
+            core.step(36_000, &Observation::Config(config.clone())),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn fc_fast_io_fail_off_is_critical_from_the_first_config() {
+        let mut core = FencingCore::new(opts());
+        assert_eq!(
+            core.step(30_000, &Observation::Maps(Ok(reply_dead(&[])))),
+            Vec::new()
+        );
+        let mut config = config1("mpatha", Some("15"));
+        let cfg = config.get_mut("mpatha").unwrap();
+        cfg.transport = Transport::Fc;
+        cfg.dev_loss_tmo = Some("infinity".to_string());
+        cfg.fast_io_fail_tmo = Some("off".to_string());
+        cfg.path_timeouts = vec![PathTimeouts::FcRport {
+            rport: "rport-6:0-0".to_string(),
+            port_state: Some("Online".to_string()),
+            dev_loss_tmo: Some("600".to_string()),
+            fast_io_fail_tmo: Some("off".to_string()),
+        }];
         assert_eq!(
             core.step(31_000, &Observation::Config(config)),
             vec![Action::SetIssue {
                 key: "config_mpatha".to_string(),
-                level: IssueLevel::Warning,
-                message: "map mpatha: dev_loss_tmo infinity, paths not removed in time".to_string(),
+                level: IssueLevel::Critical,
+                message: "map mpatha: fast_io_fail_tmo is off on rport-6:0-0: paths never fail while the link is down, no fencing until dev_loss_tmo expires".to_string(),
             }]
         );
     }
@@ -917,7 +969,7 @@ mod tests {
                     .to_string(),
             }]
         );
-        // Numeric but not lower than a numeric dev_loss_tmo.
+        // Numeric but not below the effective dev_loss_tmo.
         let mut config = config1("mpatha", None);
         let cfg = config.get_mut("mpatha").unwrap();
         cfg.dev_loss_tmo = Some("5".to_string());
@@ -927,7 +979,7 @@ mod tests {
             vec![Action::SetIssue {
                 key: "config_mpatha".to_string(),
                 level: IssueLevel::Warning,
-                message: "map mpatha: fast_io_fail_tmo (10s) must be lower than dev_loss_tmo (5s)"
+                message: "map mpatha: fast_io_fail_tmo (10s) is not below the effective dev_loss_tmo (5s)"
                     .to_string(),
             }]
         );
